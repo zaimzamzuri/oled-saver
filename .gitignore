@@ -1,0 +1,3 @@
+# The built program is published on the Releases page, not in the repository.
+*.exe
+*.pdb
