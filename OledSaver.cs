@@ -22,8 +22,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("OLED Saver")]
 [assembly: AssemblyDescription("Protects chosen monitors from burn-in")]
 [assembly: AssemblyProduct("OLED Saver")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
 
 namespace OledSaver
 {
@@ -138,6 +138,10 @@ namespace OledSaver
         uint prevLastInput;
         Point prevCursor;
 
+        // A playing video (any app asking Windows to keep the display on) counts as activity.
+        bool videoPlaying;
+        long lastVideoMs = long.MinValue / 4;
+
         // clicks / wheel / key presses, for "don't let mouse movement wake a black screen"
         readonly PressWatcher presses = new PressWatcher();
         int prevMousePresses, prevKeyPresses;
@@ -238,6 +242,10 @@ namespace OledSaver
             prevKeyPresses = keyPresses;
             int pressCount = presses.Total;
 
+            videoPlaying = settings.KeepOnForVideo && Native.DisplayKeptOn();
+            if (videoPlaying) lastVideoMs = now;
+            long sinceVideo = now - lastVideoMs;
+
             UpdateBlackPreview(now, lastInput, pressCount);
             UpdatePatternPreview(now);
 
@@ -288,7 +296,9 @@ namespace OledSaver
                     if (activeHere) w.LastActiveMs = now;
                     if (!settings.Paused && settings.IdleAction != IdleActions.None)
                     {
-                        bool due = idleMs >= timeoutMs || (settings.PerScreen && now - w.LastActiveMs >= timeoutMs);
+                        // the countdown starts from your last input, or from when the video stopped
+                        bool due = Math.Min((long)idleMs, sinceVideo) >= timeoutMs ||
+                                   (settings.PerScreen && Math.Min(now - w.LastActiveMs, sinceVideo) >= timeoutMs);
                         if (due && !(settings.SkipFullscreen && FullscreenOn(w, now)))
                         {
                             var mode = settings.IdleAction == IdleActions.Pattern ? AwayMode.Pattern : AwayMode.Black;
@@ -582,6 +592,7 @@ namespace OledSaver
                 return settings.Screens.Count == 0 ? "No screen chosen yet" : "Chosen screen is not connected";
             if (settings.Paused) return "Paused";
             if (watched.Any(w => w.Away == AwayMode.Black)) return WatchedNames() + " is black";
+            if (videoPlaying && settings.IdleAction != IdleActions.None) return WatchedNames() + ": waiting, a video is playing";
             return WatchedNames() + ": " + Summary();
         }
 
@@ -645,7 +656,7 @@ namespace OledSaver
         readonly Label selectionLabel;
         readonly RadioButton actionBlack, actionPattern, actionNone;
         readonly NumericUpDown minutesBox, secondsBox, swapBox;
-        readonly CheckBox perScreenBox, ignoreMoveBox, alwaysPatternBox, fullscreenBox, startupBox;
+        readonly CheckBox perScreenBox, ignoreMoveBox, alwaysPatternBox, fullscreenBox, videoBox, startupBox;
         readonly Button previewBlackButton, previewPatternButton, saveButton, cancelButton;
         bool syncing;
 
@@ -761,6 +772,9 @@ namespace OledSaver
             // ---- options
             AddLabel(root, "Options", sectionFont, SystemColors.ControlText, S(16), 0);
             fullscreenBox = AddCheck(root, "Leave the screen alone while a fullscreen video or game is showing on it", settings.SkipFullscreen, ind, S(4));
+            videoBox = AddCheck(root, "Don't count me as away while a video is playing, even in a window", settings.KeepOnForVideo, ind, S(2));
+            AddLabel(root, "Uses the signal browsers and video players send Windows to keep the display on. " +
+                           "Applies to all picked screens.", smallFont, HintColor, 0, S(20));
             startupBox = AddCheck(root, "Start OLED Saver automatically when Windows starts", Startup.IsEnabled(), ind, S(2));
 
             // ---- buttons
@@ -948,6 +962,7 @@ namespace OledSaver
             settings.PatternAlways = alwaysPatternBox.Checked;
             settings.PatternSwapSeconds = (int)swapBox.Value;
             settings.SkipFullscreen = fullscreenBox.Checked;
+            settings.KeepOnForVideo = videoBox.Checked;
 
             string error = settings.Save();
             if (error != null)
@@ -1373,6 +1388,7 @@ namespace OledSaver
         public bool SkipFullscreen = true;
         public bool PerScreen = false;
         public bool IgnoreMouseMove = false;
+        public bool KeepOnForVideo = true;
         public bool Paused = false;
         public bool Existed;
 
@@ -1430,6 +1446,7 @@ namespace OledSaver
                         case "skipfullscreen": s.SkipFullscreen = v == "1"; break;
                         case "perscreen": s.PerScreen = v == "1"; break;
                         case "ignoremousemove": s.IgnoreMouseMove = v == "1"; break;
+                        case "keeponforvideo": s.KeepOnForVideo = v != "0"; break;
                         case "paused": s.Paused = v == "1"; break;
                     }
                 }
@@ -1455,6 +1472,7 @@ namespace OledSaver
                     "skipFullscreen=" + (SkipFullscreen ? "1" : "0"),
                     "perScreen=" + (PerScreen ? "1" : "0"),
                     "ignoreMouseMove=" + (IgnoreMouseMove ? "1" : "0"),
+                    "keepOnForVideo=" + (KeepOnForVideo ? "1" : "0"),
                     "paused=" + (Paused ? "1" : "0"),
                 });
                 Existed = true;
@@ -1858,6 +1876,23 @@ namespace OledSaver
         {
             POINT p;
             return GetCursorPos(out p) ? new Point(p.X, p.Y) : new Point(int.MinValue, int.MinValue);
+        }
+
+        // ---- "keep the display on" requests (a playing video, a presentation, ...)
+        [DllImport("powrprof.dll")]
+        static extern uint CallNtPowerInformation(int level, IntPtr input, uint inputSize, out uint state, uint stateSize);
+        const int SystemExecutionState = 16;
+        const uint ES_DISPLAY_REQUIRED = 0x2;
+
+        public static bool DisplayKeptOn()
+        {
+            try
+            {
+                uint state;
+                return CallNtPowerInformation(SystemExecutionState, IntPtr.Zero, 0, out state, 4) == 0
+                       && (state & ES_DISPLAY_REQUIRED) != 0;
+            }
+            catch (Exception) { return false; }
         }
 
         [DllImport("user32.dll")] public static extern IntPtr SetCursor(IntPtr cursor);

@@ -19,6 +19,8 @@ switches off every monitor at once. OLED Saver lets you blank just your OLED whi
   keep working, and it doesn't show up in screenshots or screen sharing.
 - **Ignore bumps (optional).** "Don't let mouse movement wake a black screen" means only a click, the scroll wheel
   or a key press brings it back. Bumping the desk won't wake it.
+- **Watching a video counts as activity**, even in a normal browser window. While a video plays you're not counted
+  as away, the same way Windows keeps the display on while you watch.
 - **Fullscreen video and games are left alone** (can be turned off).
 - **Start with Windows** (one checkbox), and it lives quietly in the tray.
 - Tiny and light: a single ~100 KB `.exe`, no installer, about 0% CPU.
@@ -61,6 +63,9 @@ Running `OledSaver.exe` again while it's already running just opens the settings
   surroundings, just at about half the rate. Each lit pixel still runs at full brightness. Lowering the monitor's
   brightness usually extends panel life more for the same dimming. Keep your monitor's own OLED care features
   (pixel refresh, pixel shift) switched on.
+- **If your screen never goes black**, some app is asking Windows to keep the display on. That's usually a video
+  or a call, and occasionally an app that never lets go. The tray menu then says *"waiting, a video is playing"*.
+  Close that app, or untick *"Don't count me as away while a video is playing"*.
 - **With the pixel pattern on, the mouse pointer stays visible**, because the screen is still usable. If you leave
   the computer, park the pointer on another screen.
 - **Privacy.** OLED Saver never connects to the internet and stores nothing except its settings.
