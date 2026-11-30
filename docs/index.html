@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OLED Saver: burn-in protection for just your OLED monitor (free, Windows)</title>
+<meta name="description" content="Protect your OLED monitor from burn-in on Windows without turning off your other screens. OLED Saver blanks only the screens you pick when you're away, or runs a swapping pixel pattern. Free, open source, one 100 KB exe.">
+<link rel="canonical" href="https://zaimzamzuri.github.io/oled-saver/">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="OLED Saver">
+<meta property="og:title" content="OLED Saver: burn-in protection for just your OLED">
+<meta property="og:description" content="Windows can only turn off every monitor at once. OLED Saver blanks just your OLED when you're away, and leaves your other screens on. Free and open source.">
+<meta property="og:url" content="https://zaimzamzuri.github.io/oled-saver/">
+<meta property="og:image" content="https://zaimzamzuri.github.io/oled-saver/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="OLED Saver: three monitors, only the OLED one goes black.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="OLED Saver: burn-in protection for just your OLED">
+<meta name="twitter:description" content="Blank only the screens you pick when you're away. Free, open source, for Windows.">
+<meta name="twitter:image" content="https://zaimzamzuri.github.io/oled-saver/social.png">
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "OLED Saver",
+  "description": "Protects only the screens you pick from OLED burn-in on Windows: blanks them when you're away, or runs a swapping pixel pattern, while your other monitors stay on.",
+  "url": "https://zaimzamzuri.github.io/oled-saver/",
+  "downloadUrl": "https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe",
+  "softwareVersion": "1.5.0",
+  "fileSize": "100 KB",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Windows 10, Windows 11",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "license": "https://opensource.org/licenses/MIT",
+  "codeRepository": "https://github.com/zaimzamzuri/oled-saver",
+  "image": "https://zaimzamzuri.github.io/oled-saver/social.png",
+  "screenshot": "https://zaimzamzuri.github.io/oled-saver/settings.png",
+  "author": { "@type": "Person", "name": "zaimzamzuri", "url": "https://github.com/zaimzamzuri" }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    { "@type": "Question", "name": "Can Windows turn off just one monitor?", "acceptedAnswer": { "@type": "Answer", "text": "Not on its own: Windows' 'turn off the display' setting switches off every monitor at once. OLED Saver blanks only the screens you pick, and leaves the others on." } },
+    { "@type": "Question", "name": "Does OLED Saver turn the monitor off?", "acceptedAnswer": { "@type": "Answer", "text": "No. It covers the screen with pure black. On an OLED, black pixels are switched off, so they don't wear, and the monitor wakes instantly without rearranging your windows." } },
+    { "@type": "Question", "name": "Does it get in the way of games or videos?", "acceptedAnswer": { "@type": "Answer", "text": "No. Fullscreen video and games are left alone, and a video playing in a window counts as activity, so you're not counted as away while you watch." } },
+    { "@type": "Question", "name": "What is the pixel pattern?", "acceptedAnswer": { "@type": "Answer", "text": "Instead of going black, the screen keeps showing everything with every other pixel switched off in a fine checkerboard. The two halves swap every 30 seconds, so each pixel is on only half the time. It slows burn-in; it doesn't stop it." } },
+    { "@type": "Question", "name": "Is OLED Saver free?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. It's free and open source under the MIT licence, with no account, no ads and no internet connection." } }
+  ]
+}
+</script>
+<style>
+:root { --bg: #000; --ink: #f4f4f5; --ink-2: #c4c4cc; --muted: #9a9aa6; --line: #1c1c22; --panel: #0a0a0d; --moon: #6ebeff; --moon-ink: #9fd3ff; --warm: #ffbe46;
+  --sans: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif; --mono: "Cascadia Mono", ui-monospace, Consolas, monospace; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: var(--moon-ink); text-underline-offset: .18em; }
+:focus-visible { outline: 2px solid var(--moon); outline-offset: 3px; border-radius: 6px; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 22px; }
+nav { display: flex; align-items: center; gap: 18px; padding: 18px 0; }
+nav .brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font-weight: 650; font-size: 17px; margin-right: auto; }
+nav .brand img { width: 30px; height: 30px; }
+nav a.l { color: var(--muted); text-decoration: none; font-size: 15px; }
+nav a.l:hover { color: var(--ink); }
+.btn { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; font-size: 16px; }
+.btn.solid { background: var(--ink); color: #000; }
+.btn.solid small { display: block; font: 400 12px var(--mono); color: #3f3f46; }
+.btn.ghost { border: 1px solid #2a2a33; color: var(--ink); }
+.btn.solid:hover { background: #fff; } .btn.ghost:hover { border-color: #4a4a55; }
+nav .btn { min-height: 38px; padding: 0 14px; font-size: 14px; }
+
+/* hero */
+header.hero { padding: 40px 0 30px; }
+.eyebrow { font: 500 13px var(--mono); color: var(--muted); letter-spacing: .04em; }
+h1 { font-size: clamp(40px, 6.4vw, 78px); line-height: .98; letter-spacing: -.035em; font-weight: 700; margin: 14px 0 20px; max-width: 13ch; }
+h1 em { font-style: normal; color: var(--moon); }
+.lede { font-size: clamp(17px, 2vw, 20px); color: var(--ink-2); max-width: 46ch; margin: 0 0 28px; }
+.ctas { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.fine { font-size: 13.5px; color: var(--muted); margin-top: 14px; }
+
+/* the desk: three monitors; only the OLED goes black */
+.desk { margin: 56px auto 0; display: grid; grid-template-columns: 0.42fr 1fr 0.86fr; gap: 18px; align-items: end; max-width: 1040px; }
+.mon { display: grid; gap: 8px; justify-items: center; }
+.scr { position: relative; width: 100%; border: 6px solid #232329; border-radius: 10px; background: #dfe6ee; overflow: hidden; }
+.mon .stand { width: 22%; height: 22px; background: #232329; }
+.mon .label { font: 500 12.5px var(--mono); color: var(--muted); text-align: center; }
+.mon .label b { color: var(--ink); font-weight: 600; }
+.l .scr { aspect-ratio: 9 / 15; } .m .scr { aspect-ratio: 16 / 9; } .r .scr { aspect-ratio: 21 / 9; }
+.win { position: absolute; border-radius: 5px; background: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, .14); }
+.win::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 12%; min-height: 6px; background: #c9d6e3; border-radius: 5px 5px 0 0; }
+.bar { position: absolute; border-radius: 3px; background: #aebccc; }
+.m .scr { background: linear-gradient(135deg, #2b4c7e, #6a8cc7 55%, #e9b872); }
+.blank { position: absolute; inset: 0; background: #000; display: grid; place-items: center; opacity: 0; animation: away 9s ease-in-out infinite; }
+.blank svg { width: 15%; }
+.idle { position: absolute; left: 10px; top: 8px; font: 600 12px var(--mono); padding: 3px 8px; border-radius: 6px; background: rgba(0, 0, 0, .55); color: #fff; }
+.idle::after { content: "You're here"; animation: idletext 9s steps(1) infinite; }
+@keyframes away { 0%, 38% { opacity: 0; } 44%, 88% { opacity: 1; } 92%, 100% { opacity: 0; } }
+@keyframes idletext { 0% { content: "You're here"; } 20% { content: "Away 9:58"; } 30% { content: "Away 9:59"; } 38% { content: "Away 10:00"; } 44% { content: "Blank"; } 90% { content: "You're back"; } }
+.m .label b { color: var(--moon-ink); }
+
+/* sections */
+section { padding: 84px 0 10px; }
+h2 { font-size: clamp(30px, 4vw, 46px); letter-spacing: -.025em; line-height: 1.05; margin: 0 0 16px; font-weight: 700; max-width: 22ch; }
+h2 em { font-style: normal; color: var(--moon); }
+.sub { color: var(--ink-2); max-width: 60ch; margin: 0 0 34px; }
+.versus { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.vs { border: 1px solid var(--line); border-radius: 18px; padding: 22px; background: var(--panel); }
+.vs h3 { margin: 0 0 6px; font-size: 18px; }
+.vs p { margin: 0 0 18px; color: var(--muted); font-size: 15px; }
+.minidesk { display: flex; gap: 8px; align-items: flex-end; }
+.minidesk i { display: block; border: 3px solid #232329; border-radius: 5px; }
+.minidesk .on { background: #dfe6ee; } .minidesk .off { background: #000; }
+
+/* the pixel pattern, magnified */
+.pattern { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 34px; align-items: center; }
+.lens { position: relative; aspect-ratio: 16 / 10; border-radius: 18px; overflow: hidden; border: 1px solid var(--line);
+  background: radial-gradient(circle at 30% 35%, #ffd27a 0 14%, transparent 15%), linear-gradient(120deg, #1e3a8a, #7c3aed 45%, #f472b6 70%, #fbbf24); }
+.lens::after { content: ""; position: absolute; inset: 0; background: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 22px 22px; animation: swap 4s steps(1) infinite; }
+@keyframes swap { 0%, 49.99% { background-position: 0 0; } 50%, 100% { background-position: 11px 0; } }
+.lens .tag { position: absolute; z-index: 1; left: 12px; bottom: 12px; font: 600 12.5px var(--mono); background: rgba(0, 0, 0, .75); padding: 4px 9px; border-radius: 7px; color: #fff; }
+ul.ticks { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+ul.ticks li { padding-left: 28px; position: relative; color: var(--ink-2); }
+ul.ticks li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 12px; height: 7px; border-left: 2px solid var(--moon); border-bottom: 2px solid var(--moon); transform: rotate(-45deg); }
+ul.ticks b { color: var(--ink); }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+.cell { border-top: 1px solid var(--line); padding: 16px 0 6px; }
+.cell h3 { margin: 0 0 6px; font-size: 17px; }
+.cell p { margin: 0; color: var(--muted); font-size: 15px; }
+
+.shot { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); gap: 40px; align-items: center; }
+.shot img { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); }
+ol.steps { padding-left: 22px; margin: 0; display: grid; gap: 10px; color: var(--ink-2); }
+code { font: 14px var(--mono); background: #121218; padding: 2px 6px; border-radius: 6px; color: var(--ink); }
+table { border-collapse: collapse; width: 100%; font-size: 15px; margin-top: 18px; }
+td, th { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; }
+
+details { border-bottom: 1px solid var(--line); padding: 16px 0; }
+summary { cursor: pointer; font-weight: 600; font-size: 17px; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+summary::after { content: "+"; color: var(--muted); font-weight: 400; }
+details[open] summary::after { content: "−"; }
+details p { color: var(--ink-2); margin: 10px 0 0; max-width: 70ch; }
+
+.cta { text-align: center; padding: 100px 0 70px; }
+.cta h2 { margin: 0 auto 14px; }
+.cta .ctas { justify-content: center; }
+footer { border-top: 1px solid var(--line); padding: 30px 0 46px; color: var(--muted); font-size: 14px; }
+.more { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin: 14px 0 26px; }
+.more a { display: block; text-decoration: none; color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--panel); }
+.more a span { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+.more a:hover { border-color: #33333d; }
+@media (max-width: 860px) {
+  nav a.l { display: none; }
+  .desk { grid-template-columns: 0.5fr 1fr; } .desk .r { display: none; }
+  .pattern, .shot { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .blank, .idle, .idle::after, .lens::after { animation: none; } .blank { opacity: 1; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav aria-label="OLED Saver">
+  <a class="brand" href="./"><img src="mark.svg" alt="" width="30" height="30">OLED Saver</a>
+  <a class="l" href="#how">How it works</a>
+  <a class="l" href="#pattern">Pixel pattern</a>
+  <a class="l" href="#faq">Questions</a>
+  <a class="l" href="https://github.com/zaimzamzuri/oled-saver">GitHub</a>
+  <a class="btn solid" href="https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe">Download</a>
+</nav>
+
+<header class="hero">
+  <div class="eyebrow">v1.5.0 · free · open source · Windows 10 and 11</div>
+  <h1>Burn-in protection for <em>just your OLED.</em></h1>
+  <p class="lede">Windows can only turn off every monitor at once. <b>OLED Saver</b> blanks the screens you pick when you're away, and leaves the rest of your desk on.</p>
+  <div class="ctas">
+    <a class="btn solid" href="https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe">Download OledSaver.exe <small>~100 KB · no installer</small></a>
+    <a class="btn ghost" href="https://github.com/zaimzamzuri/oled-saver">Source on GitHub</a>
+  </div>
+  <p class="fine">This page is mostly black pixels. On an OLED, those are switched off.</p>
+
+  <div class="desk" aria-label="An example desk: a portrait IPS monitor and an ultrawide IPS monitor stay on, while the OLED monitor in the middle goes black after 10 minutes away.">
+    <div class="mon l"><div class="scr"><i class="win" style="left:8%;top:6%;width:84%;height:40%"></i><i class="win" style="left:8%;top:52%;width:84%;height:40%"></i></div><i class="stand"></i><div class="label"><b>IPS 24</b> · left alone</div></div>
+    <div class="mon m"><div class="scr"><i class="win" style="left:6%;top:10%;width:52%;height:62%"></i><i class="bar" style="left:62%;top:14%;width:30%;height:8%"></i><i class="bar" style="left:62%;top:28%;width:22%;height:8%"></i>
+      <div class="blank"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#6ebeff"/><circle cx="17" cy="8.5" r="8" fill="#000"/></svg></div><span class="idle" aria-hidden="true"></span></div><i class="stand"></i><div class="label"><b>OLED 32</b> · protected</div></div>
+    <div class="mon r"><div class="scr"><i class="win" style="left:4%;top:10%;width:44%;height:78%"></i><i class="win" style="left:52%;top:10%;width:44%;height:78%"></i></div><i class="stand"></i><div class="label"><b>IPS 34</b> · left alone</div></div>
+  </div>
+</header>
+
+<section id="how">
+  <h2>Windows turns off <em>everything.</em> You only wanted one.</h2>
+  <p class="sub">An OLED wears where it shows the same thing for hours: taskbars, toolbars, a game's HUD. The cure is simple, black, but Windows can only black out every screen at once. OLED Saver does it per screen.</p>
+  <div class="versus">
+    <div class="vs"><h3>Windows' "turn off the display"</h3><p>Every monitor goes dark, including the ones you're still reading.</p>
+      <div class="minidesk" aria-hidden="true"><i class="off" style="width:36px;height:60px"></i><i class="off" style="width:110px;height:62px"></i><i class="off" style="width:120px;height:52px"></i></div></div>
+    <div class="vs"><h3>OLED Saver</h3><p>Only the screens you pick go black. The rest stay on.</p>
+      <div class="minidesk" aria-hidden="true"><i class="on" style="width:36px;height:60px"></i><i class="off" style="width:110px;height:62px;border-color:#2a4a6a"></i><i class="on" style="width:120px;height:52px"></i></div></div>
+  </div>
+</section>
+
+<section id="pattern">
+  <div class="pattern">
+    <div class="lens" role="img" aria-label="A magnified screen with every other pixel switched off in a checkerboard, the two halves taking turns."><span class="tag">magnified · halves swap every 30 s (sped up here)</span></div>
+    <div>
+      <h2>Or keep working, at <em>half the wear.</em></h2>
+      <p class="sub">The pixel pattern switches off every other pixel in a fine checkerboard while the screen keeps showing everything. The two halves take turns, so each pixel is lit only half the time.</p>
+      <ul class="ticks">
+        <li><b>Click-through:</b> keep using the screen as usual.</li>
+        <li><b>Invisible to screenshots</b> and screen sharing (Windows 10 2004 and later).</li>
+        <li><b>When you're away, or 24/7.</b> Your choice, per setup.</li>
+        <li>It slows burn-in; it doesn't stop it. Keep your monitor's own pixel refresh on.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Smart about <em>when</em> you're away.</h2>
+  <p class="sub">Blanking a screen while you're watching it would be useless. OLED Saver knows the difference.</p>
+  <div class="grid">
+    <div class="cell"><h3>Videos count as activity</h3><p>A video playing, even in a normal browser window, keeps the screen on, the same way Windows does.</p></div>
+    <div class="cell"><h3>Games and fullscreen are left alone</h3><p>Fullscreen video and games are never blanked (switchable).</p></div>
+    <div class="cell"><h3>Per-screen away</h3><p>Optional: a screen counts as away whenever the mouse isn't on it, even while you work on the others.</p></div>
+    <div class="cell"><h3>Bump-proof</h3><p>Optional: only a click, the wheel or a key wakes a black screen, so a knock on the desk doesn't.</p></div>
+    <div class="cell"><h3>The pointer goes too</h3><p>On a black screen the mouse pointer is hidden, so not even it stays lit.</p></div>
+    <div class="cell"><h3>Tiny and quiet</h3><p>One ~100 KB exe in the tray, about 0% CPU, no internet connection, ever.</p></div>
+  </div>
+</section>
+
+<section id="download">
+  <div class="shot">
+    <img src="settings.png" width="993" height="1791" loading="lazy" alt="OLED Saver's settings window: a map of three screens with the OLED in the middle picked, what to do when you're away, the pixel pattern, and options.">
+    <div>
+      <h2>Two minutes to set up.</h2>
+      <ol class="steps">
+        <li>Download <a href="https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe"><b>OledSaver.exe</b></a> and put it in a folder where it can stay.</li>
+        <li>Double-click it. If Windows says <i>"Windows protected your PC"</i> (the app isn't code-signed), choose <b>More info</b>, then <b>Run anyway</b>.</li>
+        <li>Click your OLED on the little map, pick black or the pixel pattern, and press <b>Save</b>.</li>
+        <li>It lives in the tray. Tick <b>Start with Windows</b> and forget about it.</li>
+      </ol>
+      <table>
+        <tr><th>Command</th><th>What it does</th></tr>
+        <tr><td><code>OledSaver.exe</code></td><td>Start, or open the settings</td></tr>
+        <tr><td><code>OledSaver.exe --tray</code></td><td>Start quietly in the tray</td></tr>
+        <tr><td><code>OledSaver.exe --blank</code></td><td>Blank the picked screens now (for a keyboard shortcut)</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <h2>Questions.</h2>
+  <details><summary>Can Windows turn off just one monitor?</summary><p>Not on its own: Windows' "turn off the display" setting switches off every monitor at once, and its screen saver covers them all too. OLED Saver blanks only the screens you pick.</p></details>
+  <details><summary>Does it turn the monitor off?</summary><p>No. It covers the screen with pure black. On an OLED, black pixels are switched off, so they don't wear, and the screen wakes instantly without your windows being rearranged.</p></details>
+  <details><summary>Will it get in the way of games or videos?</summary><p>No. Fullscreen video and games are left alone, and a video playing in a window counts as activity. If a screen never goes black, some app is keeping the display awake; the tray menu says so.</p></details>
+  <details><summary>Does the pixel pattern stop burn-in?</summary><p>It slows it: each pixel is lit only half the time, so static parts wear at about half the rate. Lowering brightness also helps, and keep your monitor's own OLED care features (pixel refresh, pixel shift) on.</p></details>
+  <details><summary>Is it safe? Does it collect anything?</summary><p>It never connects to the internet and stores nothing but its settings. With bump-proof waking on, it notices that a key was pressed while a screen is black, never which key. The source is on GitHub, under the MIT licence.</p></details>
+  <details><summary>How do I remove it?</summary><p>Untick Start with Windows, choose Exit from the tray menu, then delete OledSaver.exe and the folder %APPDATA%\OledSaver.</p></details>
+</section>
+
+<section class="cta">
+  <h2>Keep the black <em>black.</em></h2>
+  <p class="sub" style="margin:0 auto 26px">Free, open source, and about 100 KB.</p>
+  <div class="ctas"><a class="btn solid" href="https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe">Download OledSaver.exe <small>Windows 10 and 11</small></a></div>
+</section>
+</div>
+
+<footer>
+  <div class="wrap">
+    <b style="color:var(--ink)">More free tools by zaimzamzuri</b>
+    <div class="more">
+      <a href="https://zaimzamzuri.github.io/dns-picker/">DNS Picker<span>The fastest DNS for your Windows PC</span></a>
+      <a href="https://zaimzamzuri.github.io/riftline/">Riftline<span>Lower your game ping, free</span></a>
+      <a href="https://zaimzamzuri.github.io/own-devkit/">OWN DevKit<span>A portable dev stack for Windows</span></a>
+      <a href="https://zaimzamzuri.github.io/project-own/">Project OWN<span>A free server control panel (Open Web Node)</span></a>
+    </div>
+    OLED Saver is free and open source under the <a href="https://github.com/zaimzamzuri/oled-saver/blob/main/LICENSE">MIT licence</a> · <a href="https://github.com/zaimzamzuri/oled-saver">GitHub</a> · <a href="https://zaimzamzuri.github.io/">All projects</a>
+  </div>
+</footer>
+</body>
+</html>

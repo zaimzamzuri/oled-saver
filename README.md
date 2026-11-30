@@ -1,7 +1,11 @@
-# OLED Saver
+<p align="center"><img src="docs/mark.svg" width="80" height="80" alt=""></p>
 
-Protects **only the screens you pick** from burn-in. Windows can't do this on its own: its "turn off the display" setting
-switches off every monitor at once. OLED Saver lets you blank just your OLED while your other monitors stay on.
+<h1 align="center">OLED Saver</h1>
+
+<p align="center"><b>Burn-in protection for just your OLED.</b><br>
+Windows can only turn off every monitor at once. OLED Saver blanks the screens you pick when you're away, or runs a swapping pixel pattern, and leaves the rest of your desk on.</p>
+
+<p align="center"><a href="https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe"><b>Download OledSaver.exe</b></a> · <a href="https://zaimzamzuri.github.io/oled-saver/">Website</a> · about 100 KB, free and open source, Windows 10 and 11</p>
 
 <p align="center"><img src="docs/settings.png" width="480" alt="OLED Saver settings window"></p>
 

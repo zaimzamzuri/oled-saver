@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- OLED Saver: a monitor with a black screen and a crescent moon. -->
+  <rect x="13" y="24" width="6" height="4" fill="#ebebeb"/>
+  <rect x="8" y="27" width="16" height="3" rx="1" fill="#ebebeb"/>
+  <rect x="1.5" y="3.5" width="29" height="21" rx="3" fill="#ebebeb" stroke="#464646"/>
+  <rect x="4" y="6" width="24" height="16" fill="#000"/>
+  <circle cx="16" cy="14" r="6" fill="#6ebeff"/>
+  <circle cx="19.5" cy="11.5" r="5.5" fill="#000"/>
+</svg>
