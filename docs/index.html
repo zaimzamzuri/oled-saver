@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OLED Saver: burn-in protection for just your OLED monitor (free, Windows)</title>
-<meta name="description" content="Protect your OLED monitor from burn-in on Windows without turning off your other screens. OLED Saver blanks only the screens you pick when you're away, or runs a swapping pixel pattern. Free, open source, one 100 KB exe.">
+<meta name="description" content="Protect your OLED monitor from burn-in on Windows without turning off your other screens. OLED Saver blanks only the screens you pick when you're away, or runs a swapping pixel pattern. Free, open source, one 140 KB exe.">
 <link rel="canonical" href="https://zaimzamzuri.github.io/oled-saver/">
 <meta name="theme-color" content="#000000">
 <meta name="color-scheme" content="dark">
@@ -30,8 +30,8 @@
   "description": "Protects only the screens you pick from OLED burn-in on Windows: blanks them when you're away, or runs a swapping pixel pattern, while your other monitors stay on.",
   "url": "https://zaimzamzuri.github.io/oled-saver/",
   "downloadUrl": "https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe",
-  "softwareVersion": "1.5.1",
-  "fileSize": "100 KB",
+  "softwareVersion": "1.6.0",
+  "fileSize": "140 KB",
   "applicationCategory": "UtilitiesApplication",
   "operatingSystem": "Windows 10, Windows 11",
   "isAccessibleForFree": true,
@@ -136,8 +136,11 @@ ul.ticks b { color: var(--ink); }
 .cell h3 { margin: 0 0 6px; font-size: 17px; }
 .cell p { margin: 0; color: var(--muted); font-size: 15px; }
 
-.shot { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); gap: 40px; align-items: center; }
+.shot { display: grid; gap: 34px; }
 .shot img { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); }
+.shot .how { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+.shot .how table { margin-top: 0; }
+.shot .how td:first-child { white-space: nowrap; }
 ol.steps { padding-left: 22px; margin: 0; display: grid; gap: 10px; color: var(--ink-2); }
 code { font: 14px var(--mono); background: #121218; padding: 2px 6px; border-radius: 6px; color: var(--ink); }
 table { border-collapse: collapse; width: 100%; font-size: 15px; margin-top: 18px; }
@@ -161,7 +164,7 @@ footer { border-top: 1px solid var(--line); padding: 30px 0 46px; color: var(--m
 @media (max-width: 860px) {
   nav a.l { display: none; }
   .desk { grid-template-columns: 0.5fr 1fr; } .desk .r { display: none; }
-  .pattern, .shot { grid-template-columns: minmax(0, 1fr); }
+  .pattern, .shot .how { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .blank, .idle, .idle::after, .lens::after { animation: none; } .blank { opacity: 1; } }
 </style>
@@ -178,11 +181,11 @@ footer { border-top: 1px solid var(--line); padding: 30px 0 46px; color: var(--m
 </nav>
 
 <header class="hero">
-  <div class="eyebrow">v1.5.1 · free · open source · Windows 10 and 11</div>
+  <div class="eyebrow">v1.6.0 · free · open source · Windows 10 and 11</div>
   <h1>Burn-in protection for <em>just your OLED.</em></h1>
   <p class="lede">Windows can only turn off every monitor at once. <b>OLED Saver</b> blanks the screens you pick when you're away, and leaves the rest of your desk on.</p>
   <div class="ctas">
-    <a class="btn solid" href="https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe">Download OledSaver.exe <small>~100 KB · no installer</small></a>
+    <a class="btn solid" href="https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe">Download OledSaver.exe <small>~140 KB · no installer</small></a>
     <a class="btn ghost" href="https://github.com/zaimzamzuri/oled-saver">Source on GitHub</a>
   </div>
   <p class="fine">This page is mostly black pixels. On an OLED, those are switched off.</p>
@@ -231,20 +234,20 @@ footer { border-top: 1px solid var(--line); padding: 30px 0 46px; color: var(--m
     <div class="cell"><h3>Per-screen away</h3><p>Optional: a screen counts as away whenever the mouse isn't on it, even while you work on the others.</p></div>
     <div class="cell"><h3>Bump-proof</h3><p>Optional: only a click, the wheel or a key wakes a black screen, so a knock on the desk doesn't.</p></div>
     <div class="cell"><h3>The pointer goes too</h3><p>On a black screen the mouse pointer is hidden, so not even it stays lit.</p></div>
-    <div class="cell"><h3>Tiny and quiet</h3><p>One ~100 KB exe in the tray, about 0% CPU, no internet connection, ever.</p></div>
+    <div class="cell"><h3>Tiny and quiet</h3><p>One ~140 KB exe in the tray, about 0% CPU, no internet connection, ever.</p></div>
   </div>
 </section>
 
 <section id="download">
+  <h2>Two minutes to set up.</h2>
   <div class="shot">
-    <img src="settings.png" width="993" height="1791" loading="lazy" alt="OLED Saver's settings window: a map of three screens with the OLED in the middle picked, what to do when you're away, the pixel pattern, and options.">
-    <div>
-      <h2>Two minutes to set up.</h2>
+    <img src="settings.png" width="2018" height="1618" loading="lazy" alt="OLED Saver's settings window, true black: a desk with three screens, the OLED 32 in the middle glowing blue and marked Protected, the two IPS screens marked Left alone; three choices for when you're away (Black, picked, Pixel pattern, Do nothing) after 10 minutes; the pixel pattern magnified; and switches for the options.">
+    <div class="how">
       <ol class="steps">
         <li>Download <a href="https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe"><b>OledSaver.exe</b></a> and put it in a folder where it can stay.</li>
         <li>Double-click it. If Windows says <i>"Windows protected your PC"</i> (the app isn't code-signed), choose <b>More info</b>, then <b>Run anyway</b>.</li>
         <li>Click your OLED on the little map, pick black or the pixel pattern, and press <b>Save</b>.</li>
-        <li>It lives in the tray. Tick <b>Start with Windows</b> and forget about it.</li>
+        <li>It lives in the tray. Switch on <b>Start with Windows</b> and forget about it.</li>
       </ol>
       <table>
         <tr><th>Command</th><th>What it does</th></tr>
@@ -263,12 +266,12 @@ footer { border-top: 1px solid var(--line); padding: 30px 0 46px; color: var(--m
   <details><summary>Will it get in the way of games or videos?</summary><p>No. Fullscreen video and games are left alone, and a video playing in a window counts as activity. If a screen never goes black, some app is keeping the display awake; the tray menu says so.</p></details>
   <details><summary>Does the pixel pattern stop burn-in?</summary><p>It slows it: each pixel is lit only half the time, so static parts wear at about half the rate. Lowering brightness also helps, and keep your monitor's own OLED care features (pixel refresh, pixel shift) on.</p></details>
   <details><summary>Is it safe? Does it collect anything?</summary><p>It never connects to the internet and stores nothing but its settings. With bump-proof waking on, it notices that a key was pressed while a screen is black, never which key. The source is on GitHub, under the MIT licence.</p></details>
-  <details><summary>How do I remove it?</summary><p>Untick Start with Windows, choose Exit from the tray menu, then delete OledSaver.exe and the folder %APPDATA%\OledSaver.</p></details>
+  <details><summary>How do I remove it?</summary><p>Switch off Start with Windows in the settings, choose Exit from the tray menu, then delete OledSaver.exe and the folder %APPDATA%\OledSaver.</p></details>
 </section>
 
 <section class="cta">
   <h2>Keep the black <em>black.</em></h2>
-  <p class="sub" style="margin:0 auto 26px">Free, open source, and about 100 KB.</p>
+  <p class="sub" style="margin:0 auto 26px">Free, open source, and about 140 KB.</p>
   <div class="ctas"><a class="btn solid" href="https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe">Download OledSaver.exe <small>Windows 10 and 11</small></a></div>
 </section>
 </div>

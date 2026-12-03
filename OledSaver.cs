@@ -10,6 +10,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Drawing.Text;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -22,8 +23,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("OLED Saver")]
 [assembly: AssemblyDescription("Protects chosen monitors from burn-in")]
 [assembly: AssemblyProduct("OLED Saver")]
-[assembly: AssemblyVersion("1.5.1.0")]
-[assembly: AssemblyFileVersion("1.5.1.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
 
 namespace OledSaver
 {
@@ -517,22 +518,14 @@ namespace OledSaver
                 return;
             }
 
-            // The settings window uses system DPI scaling so Windows sizes it correctly on
-            // every monitor; the overlays stay per-monitor so they cover screens exactly.
-            IntPtr oldDpi = Native.EnterSystemDpiContext();
-            try
-            {
-                settingsForm = new SettingsForm(settings, displays, iconApp);
-                settingsForm.Saved += delegate { pendingApply = true; UpdateTrayLook(); };
-                settingsForm.PreviewRequested += delegate(object s, PreviewEventArgs e) { pendingPreview = e; };
-                settingsForm.FormClosed += delegate { settingsForm = null; };
-                settingsForm.Show();
-                settingsForm.Activate();
-            }
-            finally
-            {
-                Native.RestoreDpiContext(oldDpi);
-            }
+            // The settings window scales itself for each monitor (it's drawn by OLED Saver),
+            // so like the overlays it's created per-monitor DPI aware and stays sharp everywhere.
+            settingsForm = new SettingsForm(settings, displays, iconApp);
+            settingsForm.Saved += delegate { pendingApply = true; UpdateTrayLook(); };
+            settingsForm.PreviewRequested += delegate(object s, PreviewEventArgs e) { pendingPreview = e; };
+            settingsForm.FormClosed += delegate { settingsForm = null; };
+            settingsForm.Show();
+            settingsForm.Activate();
         }
 
         // ---------------------------------------------------------- tray menu
@@ -633,6 +626,11 @@ namespace OledSaver
     }
 
     // ------------------------------------------------------------------ settings window
+    //
+    // OLED Saver draws its settings window itself, in the look of its icon, "Eclipse": true
+    // black, with a blue corona wherever a screen is protected. The window lays itself out for
+    // the scaling of the screen it opens on, and again when it's dragged to a screen with other
+    // scaling, so it stays sharp on every monitor.
 
     class PreviewEventArgs : EventArgs
     {
@@ -644,29 +642,44 @@ namespace OledSaver
 
     class SettingsForm : Form
     {
-        static readonly Color HintColor = Color.FromArgb(96, 96, 96);
-        static readonly Color WarnColor = Color.FromArgb(196, 43, 28);
+        const int WM_DPICHANGED = 0x02E0;
+        static readonly int[] QuickMinutes = { 1, 5, 10, 15, 30 };
+
+        class Block
+        {
+            public string Text;
+            public Font Font;
+            public Color Color;
+            public Rectangle Bounds;
+            public TextFormatFlags Flags;
+        }
 
         readonly Settings settings;
         readonly List<DisplayInfo> displays;
         readonly HashSet<string> selected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        readonly float scale;
-        readonly int contentWidth;
-        readonly Font titleFont, sectionFont, smallFont;
         readonly ToolTip tips = new ToolTip();
-        readonly List<CheckBox> screenBoxes = new List<CheckBox>();
-        readonly MonitorMap map;
-        readonly Label selectionLabel;
-        readonly RadioButton actionBlack, actionPattern, actionNone;
-        readonly NumericUpDown minutesBox, secondsBox, swapBox;
-        readonly CheckBox perScreenBox, ignoreMoveBox, alwaysPatternBox, fullscreenBox, videoBox, startupBox;
-        readonly Button previewBlackButton, previewPatternButton, saveButton, cancelButton;
-        bool syncing;
+        readonly Panel host;   // scrolls the page, only if the screen is too small for it
+        readonly Canvas page;
+        readonly DeskMap map;
+        readonly ChoiceTile[] tiles;
+        readonly Stepper minutesBox, secondsBox, swapBox;
+        readonly FlatButton[] chips;
+        readonly PatternLens lens;
+        readonly Toggle alwaysPatternBox, perScreenBox, ignoreMoveBox, fullscreenBox, videoBox, startupBox;
+        readonly FlatButton previewBlackButton, previewPatternButton, saveButton, cancelButton;
+        readonly List<SkinnedControl> parts = new List<SkinnedControl>();
+        readonly List<Block> blocks = new List<Block>();
+        readonly List<Rectangle> rules = new List<Rectangle>();
+        readonly System.Windows.Forms.Timer patternClock = new System.Windows.Forms.Timer();
+        Block statusBlock, choiceBlock;
+        Rectangle markRect;
+        Bitmap mark;
+        Skin skin;
+        int dpi, phase;
+        string idleAction;
 
         public event EventHandler Saved;
         public event EventHandler<PreviewEventArgs> PreviewRequested;
-
-        int S(int px) { return (int)Math.Round(px * scale); }
 
         public SettingsForm(Settings settings, List<DisplayInfo> displays, Icon icon)
         {
@@ -674,251 +687,439 @@ namespace OledSaver
             this.displays = displays;
             foreach (var d in displays)
                 if (settings.Screens.Contains(d.Key)) selected.Add(d.Key);
-
-            scale = Native.SystemDpi() / 96f;
-            contentWidth = S(520);
-            int ind = S(3); // lines controls up with the text of the labels above them
-
-            Font = SystemFonts.MessageBoxFont;
-            titleFont = new Font(Font.FontFamily, Font.SizeInPoints * 1.6f, FontStyle.Bold);
-            sectionFont = new Font(Font.FontFamily, Font.SizeInPoints * 1.05f, FontStyle.Bold);
-            smallFont = new Font(Font.FontFamily, Font.SizeInPoints * 0.92f);
+            idleAction = settings.IdleAction;
 
             Text = "OLED Saver - Settings";
             Icon = icon;
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
-            StartPosition = FormStartPosition.CenterScreen;
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            BackColor = SystemColors.Window;
+            StartPosition = FormStartPosition.Manual;
 
-            var root = new TableLayoutPanel();
-            root.ColumnCount = 1;
-            root.AutoSize = true;
-            root.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            root.Padding = new Padding(S(22), S(14), S(22), S(14));
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            host = new Panel();
+            host.Dock = DockStyle.Fill;
+            host.AutoScroll = true;
+            host.HandleCreated += delegate { Native.DarkScrollbars(host.Handle, skin != null && !skin.HighContrast); };
+            page = new Canvas();
+            page.Paint += PaintPage;
+            host.Controls.Add(page);
+            Controls.Add(host);
 
-            // ---- header
-            AddLabel(root, "OLED Saver", titleFont, SystemColors.ControlText, 0, 0);
-            AddLabel(root, "Protects the screens you pick from burn-in. Your other screens are left alone.", null, HintColor, S(2), 0);
-
-            // ---- screens
-            AddLabel(root, "Screens to protect", sectionFont, SystemColors.ControlText, S(16), 0);
-            AddLabel(root, "Click a screen (or tick it below) to pick it. You can pick more than one.", null, HintColor, S(2), 0);
-
-            map = new MonitorMap(displays, selected, Font);
-            map.Size = new Size(contentWidth - ind, S(140));
-            map.Margin = new Padding(ind, S(8), 0, S(6));
+            // created in the order Tab moves through them
+            map = Add(new DeskMap(displays, selected));
             map.SelectionChanged += delegate { SyncSelection(); };
-            root.Controls.Add(map);
 
-            var boxes = new FlowLayoutPanel();
-            boxes.FlowDirection = FlowDirection.TopDown;
-            boxes.WrapContents = false;
-            boxes.AutoSize = true;
-            boxes.Margin = new Padding(ind, 0, 0, 0);
-            if (displays.Count == 0) AddLabel(boxes, "No screens found.", null, WarnColor, 0, 0);
-            foreach (var d in displays)
+            tiles = new[]
             {
-                var cb = new CheckBox();
-                cb.Text = d.Label;
-                cb.Tag = d.Key;
-                cb.AutoSize = true;
-                cb.Checked = selected.Contains(d.Key);
-                cb.Margin = new Padding(0, S(1), 0, S(1));
-                cb.CheckedChanged += delegate
+                new ChoiceTile(IdleActions.Black, "Black", ChoiceTile.Eclipse),
+                new ChoiceTile(IdleActions.Pattern, "Pixel pattern", ChoiceTile.Checkerboard),
+                new ChoiceTile(IdleActions.None, "Do nothing", ChoiceTile.Showing),
+            };
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                int index = i;
+                Add(tiles[i]);
+                tiles[i].Picked += delegate { PickIdleAction(tiles[index].Value); };
+                tiles[i].Step += delegate(int delta)
                 {
-                    if (syncing) return;
-                    string key = (string)cb.Tag;
-                    if (cb.Checked) selected.Add(key); else selected.Remove(key);
-                    SyncSelection();
+                    int next = (index + delta + tiles.Length) % tiles.Length;
+                    PickIdleAction(tiles[next].Value);
+                    tiles[next].Focus();
                 };
-                screenBoxes.Add(cb);
-                boxes.Controls.Add(cb);
             }
-            root.Controls.Add(boxes);
-            selectionLabel = AddLabel(root, "", null, HintColor, S(4), 0);
 
-            // ---- when away
-            AddLabel(root, "When I'm away", sectionFont, SystemColors.ControlText, S(16), 0);
-            actionBlack = AddRadio(root, "Turn the screen black", settings.IdleAction == IdleActions.Black, ind, S(4));
-            actionPattern = AddRadio(root, "Keep showing it, with the pixel pattern (see below)", settings.IdleAction == IdleActions.Pattern, ind, S(2));
-            actionNone = AddRadio(root, "Do nothing", settings.IdleAction == IdleActions.None, ind, S(2));
+            minutesBox = Add(new Stepper(0, 1440, Math.Min(1440, settings.TimeoutSeconds / 60), "min", false));
+            minutesBox.AccessibleName = "Minutes with no activity";
+            secondsBox = Add(new Stepper(0, 59, settings.TimeoutSeconds % 60, "sec", true));
+            secondsBox.AccessibleName = "Seconds with no activity";
+            minutesBox.ValueChanged += delegate { SyncChips(); };
+            secondsBox.ValueChanged += delegate { SyncChips(); };
+            chips = new FlatButton[QuickMinutes.Length];
+            for (int i = 0; i < chips.Length; i++)
+            {
+                int minutes = QuickMinutes[i];
+                chips[i] = Add(new FlatButton(minutes.ToString(), ButtonLook.Chip));
+                chips[i].TabStop = false; // the boxes above do the same from the keyboard
+                chips[i].AccessibleName = minutes + (minutes == 1 ? " minute" : " minutes");
+                chips[i].Click += delegate { minutesBox.Value = minutes; secondsBox.Value = 0; };
+            }
 
-            minutesBox = MakeNumber(0, 1440, Math.Min(1440, settings.TimeoutSeconds / 60), 72);
-            secondsBox = MakeNumber(0, 59, settings.TimeoutSeconds % 60, 60);
-            root.Controls.Add(MakeRow(ind, S(8),
-                InlineLabel("after", 0, S(8)), minutesBox, InlineLabel("minutes", S(6), S(12)),
-                secondsBox, InlineLabel("seconds with no activity", S(6), 0)));
+            perScreenBox = Add(new Toggle("Count me as away from a screen whenever the mouse isn't on it",
+                "Even while you're using your other screens. It comes back as soon as you use it again.", settings.PerScreen));
 
-            perScreenBox = AddCheck(root, "Count me as away from a screen whenever the mouse isn't on it", settings.PerScreen, ind, S(8));
-            AddLabel(root, "Even while you're using your other screens. It comes back as soon as you use it again.",
-                     smallFont, HintColor, 0, S(20));
+            lens = Add(new PatternLens());
+            alwaysPatternBox = Add(new Toggle("Use the pixel pattern all the time (24/7), not only when I'm away", null, settings.PatternAlways));
+            swapBox = Add(new Stepper(1, 3600, settings.PatternSwapSeconds, "sec", false));
+            swapBox.AccessibleName = "Swap the two halves every, in seconds";
 
-            ignoreMoveBox = AddCheck(root, "Don't let mouse movement wake a black screen", settings.IgnoreMouseMove, ind, S(6));
-            AddLabel(root, "Only a click, the scroll wheel or a key press brings it back, so bumping the desk won't. " +
-                           "Shift is a safe key to press.", smallFont, HintColor, 0, S(20));
+            ignoreMoveBox = Add(new Toggle("Don't let mouse movement wake a black screen",
+                "Only a click, the scroll wheel or a key brings it back, so bumping the desk won't. Shift is a safe key to press.",
+                settings.IgnoreMouseMove));
+            fullscreenBox = Add(new Toggle("Leave a screen alone while a fullscreen video or game is showing on it", null, settings.SkipFullscreen));
+            videoBox = Add(new Toggle("Don't count me as away while a video is playing, even in a window",
+                "Uses the signal browsers and video players send Windows to keep the display on. Applies to all picked screens.",
+                settings.KeepOnForVideo));
+            startupBox = Add(new Toggle("Start OLED Saver automatically when Windows starts", null, Startup.IsEnabled()));
 
-            // ---- pixel pattern
-            AddLabel(root, "Pixel pattern", sectionFont, SystemColors.ControlText, S(16), 0);
-            AddLabel(root, "Switches off every other pixel in a fine checkerboard while the screen keeps showing everything. " +
-                           "The two halves take turns, so each pixel is only on half the time and they all wear evenly. " +
-                           "The screen looks about half as bright. You can still use it normally.", null, HintColor, S(2), 0);
-            alwaysPatternBox = AddCheck(root, "Use the pixel pattern all the time (24/7), not only when I'm away", settings.PatternAlways, ind, S(6));
-            swapBox = MakeNumber(1, 3600, settings.PatternSwapSeconds, 72);
-            root.Controls.Add(MakeRow(ind, S(6),
-                InlineLabel("Swap the two halves every", 0, S(8)), swapBox, InlineLabel("seconds", S(6), 0)));
-
-            // ---- options
-            AddLabel(root, "Options", sectionFont, SystemColors.ControlText, S(16), 0);
-            fullscreenBox = AddCheck(root, "Leave the screen alone while a fullscreen video or game is showing on it", settings.SkipFullscreen, ind, S(4));
-            videoBox = AddCheck(root, "Don't count me as away while a video is playing, even in a window", settings.KeepOnForVideo, ind, S(2));
-            AddLabel(root, "Uses the signal browsers and video players send Windows to keep the display on. " +
-                           "Applies to all picked screens.", smallFont, HintColor, 0, S(20));
-            startupBox = AddCheck(root, "Start OLED Saver automatically when Windows starts", Startup.IsEnabled(), ind, S(2));
-
-            // ---- buttons
-            var buttons = new TableLayoutPanel();
-            buttons.ColumnCount = 5;
-            buttons.RowCount = 1;
-            buttons.AutoSize = true;
-            buttons.MinimumSize = new Size(contentWidth - ind, 0);
-            buttons.Margin = new Padding(ind, S(18), 0, 0);
-            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            previewBlackButton = MakeButton("Preview black");
-            previewBlackButton.Margin = new Padding(0, 0, S(8), 0);
+            previewBlackButton = Add(new FlatButton("Preview black", ButtonLook.Ghost));
+            previewBlackButton.Glyph = FlatButton.EclipseGlyph;
             previewBlackButton.Click += delegate { OnPreview(false); };
-            ignoreMoveBox.CheckedChanged += delegate { UpdatePreviewTip(); };
-            UpdatePreviewTip();
-            previewPatternButton = MakeButton("Preview pattern");
-            previewPatternButton.Margin = new Padding(0);
+            previewPatternButton = Add(new FlatButton("Preview pattern", ButtonLook.Ghost));
+            previewPatternButton.Glyph = FlatButton.CheckerGlyph;
             previewPatternButton.Click += delegate { OnPreview(true); };
             tips.SetToolTip(previewPatternButton, "Shows the pixel pattern on the picked screens for 12 seconds,\nswapping at the interval set above.");
-            saveButton = MakeButton("Save");
-            saveButton.Margin = new Padding(0, 0, S(8), 0);
+            ignoreMoveBox.CheckedChanged += delegate { UpdatePreviewTip(); };
+            UpdatePreviewTip();
+            saveButton = Add(new FlatButton("Save", ButtonLook.Solid));
             saveButton.Click += delegate { OnSave(); };
-            cancelButton = MakeButton("Cancel");
-            cancelButton.Margin = new Padding(0);
+            cancelButton = Add(new FlatButton("Cancel", ButtonLook.Ghost));
             cancelButton.DialogResult = DialogResult.Cancel;
             cancelButton.Click += delegate { Close(); };
-            buttons.Controls.Add(previewBlackButton, 0, 0);
-            buttons.Controls.Add(previewPatternButton, 1, 0);
-            buttons.Controls.Add(saveButton, 3, 0);
-            buttons.Controls.Add(cancelButton, 4, 0);
-            root.Controls.Add(buttons);
-
-            AddLabel(root, "Closing this window keeps OLED Saver running in the tray (near the clock). " +
-                           "To quit it completely, right-click the tray icon and choose Exit.", smallFont, HintColor, S(12), 0);
-
-            Controls.Add(root);
             AcceptButton = saveButton;
             CancelButton = cancelButton;
+
+            patternClock.Interval = 1500;
+            patternClock.Tick += delegate { phase ^= 1; lens.Phase = phase; tiles[1].Phase = phase; };
+            SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+
+            PickIdleAction(idleAction);
+            SyncChips();
+
+            // Laid out for the screen with the mouse pointer (where the tray icon was clicked);
+            // once the window exists, OnHandleCreated checks that screen's scaling and centres it.
+            Point pointer = Cursor.Position;
+            ApplyDpi(Native.DpiAt(pointer), null, false);
+            Rectangle work = Screen.FromPoint(pointer).WorkingArea;
+            ClientSize = new Size(Math.Min(page.Width, work.Width), Math.Min(page.Height, work.Height));
+            Location = new Point(work.X + Math.Max(0, (work.Width - Width) / 2), work.Y + Math.Max(0, (work.Height - Height) / 2));
             SyncSelection();
         }
 
-        Label AddLabel(Control parent, string text, Font font, Color color, int top, int indent)
+        T Add<T>(T part) where T : SkinnedControl
         {
-            var l = new Label();
-            l.Text = text;
-            l.AutoSize = true;
-            l.MaximumSize = new Size(contentWidth - indent, 0);
-            l.ForeColor = color;
-            l.Margin = new Padding(indent, top, 0, 0);
-            if (font != null) l.Font = font;
-            parent.Controls.Add(l);
-            return l;
+            part.TabIndex = parts.Count;
+            parts.Add(part);
+            page.Controls.Add(part);
+            return part;
         }
 
-        RadioButton AddRadio(Control parent, string text, bool isChecked, int left, int top)
+        // ---------------------------------------------------------- scaling
+
+        void ApplyDpi(int newDpi, Point? topLeft, bool center)
         {
-            var rb = new RadioButton();
-            rb.Text = text;
-            rb.AutoSize = true;
-            rb.Checked = isChecked;
-            rb.Margin = new Padding(left, top, 0, 0);
-            parent.Controls.Add(rb);
-            return rb;
+            dpi = newDpi;
+            Skin old = skin;
+            skin = new Skin(dpi / 96f);
+            BackColor = host.BackColor = page.BackColor = skin.Bg;
+            foreach (var p in parts) p.SetSkin(skin);
+            int width = skin.S(1150), mapHeight = skin.S(212);
+            if (!IsHandleCreated) page.Size = LayoutPage(width, mapHeight);
+            else
+            {
+                // narrower if the screen is (the columns stack up below a width that can't fit three),
+                // and on a short screen the desk gives up some height before anything has to scroll
+                Rectangle work = Screen.FromHandle(Handle).WorkingArea;
+                Size frame = Native.FrameSize(Handle, dpi);
+                width = Math.Min(width, work.Width - frame.Width);
+                page.Size = LayoutPage(width, mapHeight);
+                int over = page.Height - (work.Height - frame.Height);
+                if (over > 0) page.Size = LayoutPage(width, Math.Max(skin.S(140), mapHeight - over));
+            }
+            if (old != null) old.Dispose();
+            if (IsHandleCreated)
+            {
+                FitWindow(topLeft, center);
+                StyleTitleBar();
+                Native.DarkScrollbars(host.Handle, !skin.HighContrast);
+            }
+            page.Invalidate(true);
         }
 
-        CheckBox AddCheck(Control parent, string text, bool isChecked, int left, int top)
+        void FitWindow(Point? topLeft, bool center)
         {
-            var cb = new CheckBox();
-            cb.Text = text;
-            cb.AutoSize = true;
-            cb.Checked = isChecked;
-            cb.Margin = new Padding(left, top, 0, 0);
-            parent.Controls.Add(cb);
-            return cb;
+            Rectangle work = Screen.FromHandle(Handle).WorkingArea;
+            Size frame = Native.FrameSize(Handle, dpi);
+            int w = page.Width, h = page.Height;
+            if (h > work.Height - frame.Height) { h = work.Height - frame.Height; w += Native.ScrollbarWidth(dpi); }
+            w = Math.Min(w, work.Width - frame.Width);
+            var size = new Size(w + frame.Width, h + frame.Height);
+            Point at = topLeft.HasValue ? topLeft.Value : Location;
+            if (center) at = new Point(work.X + (work.Width - size.Width) / 2, work.Y + (work.Height - size.Height) / 2);
+            Native.SetBounds(Handle, at, size);
         }
 
-        NumericUpDown MakeNumber(int min, int max, int value, int width)
+        void StyleTitleBar()
         {
-            var n = new NumericUpDown();
-            n.Minimum = min;
-            n.Maximum = max;
-            n.Value = Math.Max(min, Math.Min(max, value));
-            n.Width = S(width);
-            n.TextAlign = HorizontalAlignment.Right;
-            n.Margin = new Padding(0);
-            return n;
+            if (skin.HighContrast) Native.SetTitleBar(Handle, false, -1, -1, -1); // -1: Windows' own colours
+            else Native.SetTitleBar(Handle, true, 0x000000, 0x382E2C, 0xF5F4F4); // black bar, the icon's rim, ink
         }
 
-        TableLayoutPanel MakeRow(int left, int top, params Control[] items)
+        protected override void OnHandleCreated(EventArgs e)
         {
-            var row = new TableLayoutPanel();
-            row.ColumnCount = items.Length;
-            row.RowCount = 1;
-            row.AutoSize = true;
-            row.Margin = new Padding(left, top, 0, 0);
-            for (int i = 0; i < items.Length; i++) row.Controls.Add(items[i], i, 0);
-            return row;
+            base.OnHandleCreated(e);
+            int actual = Native.DpiOf(Handle);
+            if (actual != dpi) ApplyDpi(actual, null, true);
+            else
+            {
+                // same scaling, but the width may need to shrink for a narrow screen
+                ApplyDpi(dpi, null, true);
+            }
         }
 
-        Label InlineLabel(string text, int left, int right)
+        protected override void WndProc(ref Message m)
         {
-            var l = new Label();
-            l.Text = text;
-            l.AutoSize = true;
-            l.Anchor = AnchorStyles.Left;
-            l.Margin = new Padding(left, 0, right, 0);
-            return l;
+            if (m.Msg == WM_DPICHANGED)
+            {
+                // dragged to a screen with other scaling: lay out again at the new size, where Windows suggests
+                var r = (Native.RECT)Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
+                ApplyDpi((int)((long)m.WParam & 0xFFFF), new Point(r.Left, r.Top), false);
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
         }
 
-        Button MakeButton(string text)
+        void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
         {
-            var b = new Button();
+            if (!IsHandleCreated || IsDisposed || skin == null || skin.HighContrast == SystemInformation.HighContrast) return;
+            BeginInvoke(new MethodInvoker(delegate { if (!IsDisposed) ApplyDpi(dpi, null, false); }));
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            patternClock.Start();
+        }
+
+        // ---------------------------------------------------------- layout
+
+        Block Put(string text, Font font, Color color, int x, int y, int width, bool wrap)
+        {
+            var b = new Block();
             b.Text = text;
-            b.AutoSize = true;
-            b.MinimumSize = new Size(S(92), S(30));
-            b.UseVisualStyleBackColor = true;
+            b.Font = font;
+            b.Color = color;
+            b.Flags = wrap ? Skin.Wrap : Skin.OneLine;
+            int h = wrap ? Skin.Measure(text, font, width, b.Flags).Height : Skin.LineHeight(font);
+            b.Bounds = new Rectangle(x, y, Math.Max(1, width), h);
+            blocks.Add(b);
             return b;
+        }
+
+        int Heading(string text, int x, int y, int width)
+        {
+            return Put(text, skin.HeadFont, skin.Ink, x, y, width, false).Bounds.Bottom + skin.S(14);
+        }
+
+        // Places everything for the current skin and returns the size of the page.
+        Size LayoutPage(int width, int mapHeight)
+        {
+            Skin k = skin;
+            blocks.Clear();
+            rules.Clear();
+            int pad = k.S(32), inner = width - 2 * pad;
+            int y = k.S(24);
+
+            // the mark, the name and what it does
+            int markSize = k.S(44);
+            if (mark != null) mark.Dispose();
+            mark = Icons.Render(settings.Paused, markSize);
+            markRect = new Rectangle(pad - k.S(3), y, markSize, markSize);
+            int tx = pad + markSize + k.S(12);
+            Put("OLED Saver", k.TitleFont, k.Ink, tx, y - k.S(4), inner - (tx - pad), false);
+            Block tagline = Put("Protects the screens you pick from burn-in. Your other screens are left alone.",
+                                k.TextFont, k.Ink2, tx, y + k.S(28), inner - (tx - pad), true);
+            // how to use the desk below, or why nothing would happen (wraps on a narrow window)
+            int hintWidth = inner - (tx - pad);
+            int hintHeight = Math.Max(Skin.Measure(HintText, k.SmallFont, hintWidth, Skin.Wrap).Height,
+                                      Skin.Measure(NothingPickedText, k.SmallFont, hintWidth, Skin.Wrap).Height);
+            statusBlock = Put("", k.SmallFont, k.Muted, tx, tagline.Bounds.Bottom + k.S(5), hintWidth, true);
+            statusBlock.Bounds = new Rectangle(tx, statusBlock.Bounds.Y, hintWidth, hintHeight);
+            UpdateStatus();
+            if (settings.Paused)
+            {
+                Block p = Put("Paused from the tray menu", k.LabelFont, k.Warm, pad, y + k.S(2), inner, false);
+                p.Flags |= TextFormatFlags.Right;
+            }
+            y = statusBlock.Bounds.Bottom + k.S(2);
+
+            // the desk
+            map.Bounds = new Rectangle(pad - k.S(8), y, inner + k.S(16), mapHeight);
+            y += mapHeight + k.S(10);
+            rules.Add(new Rectangle(pad, y, inner, 0));
+            y += k.S(26);
+
+            // When I'm away / Pixel pattern / Options: three columns, or stacked on a narrow screen
+            int gap = k.S(44);
+            int columns = inner >= k.S(900) ? 3 : inner >= k.S(560) ? 2 : 1;
+            int col = (inner - (columns - 1) * gap) / columns;
+            int x2 = pad + col + gap, x3 = pad + 2 * (col + gap);
+            int bottom;
+            if (columns == 3)
+            {
+                bottom = Math.Max(LayoutAway(pad, y, col), Math.Max(LayoutPattern(x2, y, col), LayoutOptions(x3, y, col)));
+                rules.Add(new Rectangle(x2 - gap / 2, y + k.S(4), 0, bottom - y - k.S(4)));
+                rules.Add(new Rectangle(x3 - gap / 2, y + k.S(4), 0, bottom - y - k.S(4)));
+            }
+            else if (columns == 2)
+            {
+                int left = LayoutAway(pad, y, col);
+                left = LayoutOptions(pad, left + k.S(36), col);
+                bottom = Math.Max(left, LayoutPattern(x2, y, col));
+                rules.Add(new Rectangle(x2 - gap / 2, y + k.S(4), 0, bottom - y - k.S(4)));
+            }
+            else
+            {
+                bottom = LayoutAway(pad, y, col);
+                bottom = LayoutPattern(pad, bottom + k.S(36), col);
+                bottom = LayoutOptions(pad, bottom + k.S(36), col);
+            }
+            y = bottom + k.S(30);
+
+            // the buttons, and a word about the tray
+            int bh = k.S(40), x = pad;
+            foreach (var b in new[] { previewBlackButton, previewPatternButton })
+            {
+                int w = b.PreferredWidth();
+                b.Bounds = new Rectangle(x, y, w, bh);
+                x += w + k.S(10);
+            }
+            int cw = Math.Max(k.S(108), cancelButton.PreferredWidth()), sw = Math.Max(k.S(108), saveButton.PreferredWidth());
+            int right = pad + inner;
+            if (x + sw + cw + k.S(20) > right) { y += bh + k.S(10); }  // narrow: Save and Cancel go on their own row
+            cancelButton.Bounds = new Rectangle(right - cw, y, cw, bh);
+            saveButton.Bounds = new Rectangle(right - cw - k.S(10) - sw, y, sw, bh);
+            y += bh + k.S(16);
+            Block note = Put("Closing this window keeps OLED Saver running in the tray, near the clock. " +
+                             "To quit it completely, right-click the tray icon and choose Exit.", k.SmallFont, k.Muted, pad, y, inner, true);
+            y = note.Bounds.Bottom + k.S(24);
+            return new Size(width, y);
+        }
+
+        int LayoutAway(int x, int y, int w)
+        {
+            Skin k = skin;
+            y = Heading("When I'm away", x, y, w);
+            int gap = k.S(10), inset = ChoiceTile.Inset(k);
+            int tw = (w - 2 * gap) / 3, th = k.S(106);
+            for (int i = 0; i < tiles.Length; i++)
+                tiles[i].Bounds = new Rectangle(x + i * (tw + gap) - inset, y - inset, tw + 2 * inset, th + 2 * inset);
+            y += th + k.S(12);
+            // what the picked one does; as tall as the longest of the three, so nothing jumps
+            int h = 0;
+            foreach (var t in tiles) h = Math.Max(h, Skin.Measure(ChoiceText(t.Value), k.SmallFont, w, Skin.Wrap).Height);
+            choiceBlock = Put(ChoiceText(idleAction), k.SmallFont, k.Muted, x, y, w, true);
+            choiceBlock.Bounds = new Rectangle(x, y, w, h);
+            y += h + k.S(18);
+            y = Put("After this long with no activity", k.SmallFont, k.Ink2, x, y, w, true).Bounds.Bottom + k.S(8);
+            int sh = k.S(62), mw = k.S(126);
+            minutesBox.Bounds = new Rectangle(x, y, mw, sh);
+            secondsBox.Bounds = new Rectangle(x + mw + k.S(10), y, k.S(112), sh);
+            y += sh + k.S(12);
+            int cx = x, chipHeight = k.S(28);
+            foreach (var c in chips)
+            {
+                int cw = Math.Max(chipHeight + k.S(8), c.PreferredWidth());
+                c.Bounds = new Rectangle(cx, y, cw, chipHeight);
+                cx += cw + k.S(6);
+            }
+            Put("minutes", k.SmallFont, k.Muted, cx + k.S(4), y + (chipHeight - Skin.LineHeight(k.SmallFont)) / 2,
+                Math.Max(1, x + w - cx - k.S(4)), false);
+            y += chipHeight + k.S(22);
+            perScreenBox.Bounds = new Rectangle(x, y, w, perScreenBox.HeightFor(w));
+            return perScreenBox.Bottom;
+        }
+
+        int LayoutPattern(int x, int y, int w)
+        {
+            Skin k = skin;
+            y = Heading("Pixel pattern", x, y, w);
+            lens.Bounds = new Rectangle(x, y, w, k.S(104));
+            y += k.S(104) + k.S(14);
+            y = Put("Every other pixel goes dark in a fine checkerboard while the screen keeps showing everything. " +
+                    "The two halves take turns, so each pixel rests half the time. " +
+                    "It looks about half as bright, and you can still use it normally.",
+                    k.SmallFont, k.Muted, x, y, w, true).Bounds.Bottom + k.S(14);
+            alwaysPatternBox.Bounds = new Rectangle(x, y, w, alwaysPatternBox.HeightFor(w));
+            y = alwaysPatternBox.Bottom + k.S(14);
+            y = Put("Swap the two halves every", k.SmallFont, k.Ink2, x, y, w, true).Bounds.Bottom + k.S(8);
+            swapBox.Bounds = new Rectangle(x, y, k.S(126), k.S(62));
+            return y + k.S(62);
+        }
+
+        int LayoutOptions(int x, int y, int w)
+        {
+            Skin k = skin;
+            y = Heading("Options", x, y, w);
+            var list = new[] { ignoreMoveBox, fullscreenBox, videoBox, startupBox };
+            for (int i = 0; i < list.Length; i++)
+            {
+                if (i > 0) y += k.S(14);
+                list[i].Bounds = new Rectangle(x, y, w, list[i].HeightFor(w));
+                y = list[i].Bottom;
+            }
+            return y;
+        }
+
+        void PaintPage(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(skin.Bg);
+            if (mark != null)
+            {
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.DrawImage(mark, markRect);
+            }
+            using (var pen = new Pen(skin.Line))
+                foreach (var r in rules) g.DrawLine(pen, r.Left, r.Top, r.Right, r.Bottom);
+            foreach (var b in blocks)
+                if (b.Text.Length > 0 && b.Bounds.IntersectsWith(e.ClipRectangle))
+                    TextRenderer.DrawText(g, b.Text, b.Font, b.Bounds, b.Color, b.Flags);
+        }
+
+        // ---------------------------------------------------------- state
+
+        static string ChoiceText(string value)
+        {
+            if (value == IdleActions.Pattern) return "Keeps showing the screen, with the pixel pattern.";
+            if (value == IdleActions.None) return "Leaves it as it is. A 24/7 pattern, if on, still runs.";
+            return "Turns the screen black until you use it again.";
+        }
+
+        void PickIdleAction(string value)
+        {
+            idleAction = value;
+            foreach (var t in tiles) t.Checked = t.Value == value;
+            if (choiceBlock != null)
+            {
+                choiceBlock.Text = ChoiceText(value);
+                page.Invalidate(choiceBlock.Bounds);
+            }
+        }
+
+        void SyncChips()
+        {
+            for (int i = 0; i < chips.Length; i++)
+                chips[i].Selected = minutesBox.Value == QuickMinutes[i] && secondsBox.Value == 0;
+        }
+
+        const string HintText = "Click a screen below to protect it, or to leave it alone. You can pick more than one.";
+        const string NothingPickedText = "Pick at least one screen below, or OLED Saver won't do anything.";
+
+        void UpdateStatus()
+        {
+            if (statusBlock == null) return;
+            bool none = selected.Count == 0;
+            statusBlock.Text = none ? NothingPickedText : HintText;
+            statusBlock.Color = none ? skin.Warm : skin.Muted;
+            page.Invalidate(statusBlock.Bounds);
         }
 
         void SyncSelection()
         {
-            syncing = true;
-            foreach (var cb in screenBoxes) cb.Checked = selected.Contains((string)cb.Tag);
-            syncing = false;
             map.Invalidate();
-
-            if (selected.Count == 0)
-            {
-                selectionLabel.Text = "Pick at least one screen, or OLED Saver won't do anything.";
-                selectionLabel.ForeColor = WarnColor;
-            }
-            else
-            {
-                var names = displays.Where(d => selected.Contains(d.Key)).Select(d => d.FriendlyName);
-                selectionLabel.Text = "Protecting: " + string.Join(", ", names);
-                selectionLabel.ForeColor = HintColor;
-            }
+            UpdateStatus();
             previewBlackButton.Enabled = selected.Count > 0;
             previewPatternButton.Enabled = selected.Count > 0;
         }
@@ -929,7 +1130,7 @@ namespace OledSaver
             var e = new PreviewEventArgs();
             e.Keys = new HashSet<string>(selected, StringComparer.OrdinalIgnoreCase);
             e.Pattern = pattern;
-            e.SwapSeconds = (int)swapBox.Value;
+            e.SwapSeconds = swapBox.Value;
             e.IgnoreMouseMove = ignoreMoveBox.Checked;
             PreviewRequested(this, e);
         }
@@ -942,7 +1143,7 @@ namespace OledSaver
 
         void OnSave()
         {
-            int total = (int)minutesBox.Value * 60 + (int)secondsBox.Value;
+            int total = minutesBox.Value * 60 + secondsBox.Value;
             if (total < 5)
             {
                 MessageBox.Show(this, "Please set at least 5 seconds.", "OLED Saver", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -953,20 +1154,7 @@ namespace OledSaver
                                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
-            settings.TimeoutSeconds = total;
-            // Keep screens that are picked but not connected right now (e.g. switched off).
-            var disconnected = settings.Screens.Where(k => !displays.Any(d => string.Equals(d.Key, k, StringComparison.OrdinalIgnoreCase))).ToList();
-            settings.Screens.Clear();
-            foreach (var k in disconnected) settings.Screens.Add(k);
-            foreach (var k in selected) settings.Screens.Add(k);
-            settings.IdleAction = actionPattern.Checked ? IdleActions.Pattern : actionNone.Checked ? IdleActions.None : IdleActions.Black;
-            settings.PerScreen = perScreenBox.Checked;
-            settings.IgnoreMouseMove = ignoreMoveBox.Checked;
-            settings.PatternAlways = alwaysPatternBox.Checked;
-            settings.PatternSwapSeconds = (int)swapBox.Value;
-            settings.SkipFullscreen = fullscreenBox.Checked;
-            settings.KeepOnForVideo = videoBox.Checked;
-
+            CopyTo(settings, total);
             string error = settings.Save();
             if (error != null)
                 MessageBox.Show(this, "Couldn't save the settings:\n" + error, "OLED Saver", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -982,133 +1170,554 @@ namespace OledSaver
             Close();
         }
 
+        // Puts what the window shows into the settings (saving is up to the caller).
+        void CopyTo(Settings s, int totalSeconds)
+        {
+            s.TimeoutSeconds = totalSeconds;
+            // Keep screens that are picked but not connected right now (e.g. switched off).
+            var disconnected = s.Screens.Where(k => !displays.Any(d => string.Equals(d.Key, k, StringComparison.OrdinalIgnoreCase))).ToList();
+            s.Screens.Clear();
+            foreach (var k in disconnected) s.Screens.Add(k);
+            foreach (var k in selected) s.Screens.Add(k);
+            s.IdleAction = idleAction;
+            s.PerScreen = perScreenBox.Checked;
+            s.IgnoreMouseMove = ignoreMoveBox.Checked;
+            s.PatternAlways = alwaysPatternBox.Checked;
+            s.PatternSwapSeconds = swapBox.Value;
+            s.SkipFullscreen = fullscreenBox.Checked;
+            s.KeepOnForVideo = videoBox.Checked;
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+                patternClock.Dispose();
                 tips.Dispose();
-                titleFont.Dispose();
-                sectionFont.Dispose();
-                smallFont.Dispose();
+                if (mark != null) mark.Dispose();
             }
             base.Dispose(disposing);
+            if (disposing && skin != null) { skin.Dispose(); skin = null; }
         }
     }
 
-    // Clickable picture of your monitor layout.
-    class MonitorMap : Control
+    // The window's colours, fonts and sizes at one scale. With Windows' High Contrast on, it
+    // uses the system's colours and leaves out the glows.
+    sealed class Skin : IDisposable
     {
-        static readonly Color Accent = Color.FromArgb(0, 120, 215);
+        public readonly float Scale;
+        public readonly bool HighContrast;
+        public readonly Color Bg, Ink, Ink2, Muted, Line, Edge, EdgeHot, Wash, Bezel, Panel, Moon, MoonInk, Hot, Deep, Warm,
+                              Disabled, MoonBody, Spark, SolidFill, SolidHot, SolidText, ChipFill;
+        public readonly Font TitleFont, HeadFont, TextFont, LabelFont, SmallFont, MonoFont, DigitFont;
 
+        public const TextFormatFlags Wrap = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl;
+        public const TextFormatFlags OneLine = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+        public const TextFormatFlags Centered = OneLine | TextFormatFlags.HorizontalCenter;
+
+        static HashSet<string> installed;
+
+        public Skin(float scale)
+        {
+            Scale = scale;
+            HighContrast = SystemInformation.HighContrast;
+            if (HighContrast)
+            {
+                Bg = Panel = Wash = MoonBody = ChipFill = SystemColors.Window;
+                Ink = Ink2 = Muted = Line = Edge = EdgeHot = Bezel = Warm = SystemColors.WindowText;
+                Moon = MoonInk = Hot = Deep = Spark = SolidFill = SolidHot = SystemColors.Highlight;
+                SolidText = SystemColors.HighlightText;
+                Disabled = SystemColors.GrayText;
+            }
+            else
+            {
+                // the website's palette, and the icon's corona
+                Bg = MoonBody = Color.Black;
+                Ink = Rgb(0xF4F4F5); Ink2 = Rgb(0xC4C4CC); Muted = Rgb(0x9A9AA6);
+                Line = Rgb(0x1C1C22); Edge = Rgb(0x5E606C); EdgeHot = Rgb(0x8A8C98); Wash = Rgb(0x141419);
+                Bezel = Rgb(0x232329); Panel = Rgb(0x0A0A0D);
+                Moon = Rgb(0x6EBEFF); MoonInk = Rgb(0x9FD3FF); Hot = Rgb(0xDFF1FF); Deep = Rgb(0x2A6FC4);
+                Warm = Rgb(0xFFBE46); Disabled = Rgb(0x5A5A64); Spark = Color.White;
+                SolidFill = Ink; SolidHot = Color.White; SolidText = Color.Black; ChipFill = Rgb(0x0B1726);
+            }
+            TitleFont = MakeFont(27, "Segoe UI Variable Display Semib", "Segoe UI Semibold");
+            HeadFont = MakeFont(16.5f, "Segoe UI Variable Text Semibold", "Segoe UI Semibold");
+            TextFont = MakeFont(14.5f, "Segoe UI Variable Text", "Segoe UI");
+            LabelFont = MakeFont(13.5f, "Segoe UI Variable Text Semibold", "Segoe UI Semibold");
+            SmallFont = MakeFont(13, "Segoe UI Variable Text", "Segoe UI");
+            MonoFont = MakeFont(11.5f, "Cascadia Mono", "Consolas");
+            DigitFont = MakeFont(29, "Segoe UI Variable Display Semib", "Segoe UI Semibold");
+        }
+
+        static Color Rgb(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
+
+        Font MakeFont(float px, params string[] families)
+        {
+            if (installed == null)
+            {
+                installed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var all = new InstalledFontCollection())
+                    foreach (var f in all.Families) installed.Add(f.Name);
+            }
+            foreach (var name in families)
+            {
+                if (!installed.Contains(name)) continue;
+                try { return new Font(name, px * Scale, FontStyle.Regular, GraphicsUnit.Pixel); }
+                catch (ArgumentException) { }
+            }
+            return new Font(SystemFonts.MessageBoxFont.FontFamily, px * Scale, FontStyle.Regular, GraphicsUnit.Pixel);
+        }
+
+        public int S(float v) { return (int)Math.Round(v * Scale); }
+        public float F(float v) { return v * Scale; }
+
+        public static Color Mix(Color a, Color b, float t)
+        {
+            t = Math.Max(0, Math.Min(1, t));
+            return Color.FromArgb((int)(a.A + (b.A - a.A) * t), (int)(a.R + (b.R - a.R) * t),
+                                  (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        }
+
+        public static Size Measure(string text, Font font, int width, TextFormatFlags flags)
+        {
+            return TextRenderer.MeasureText(text, font, new Size(Math.Max(1, width), int.MaxValue), flags);
+        }
+
+        public static int LineHeight(Font font)
+        {
+            return TextRenderer.MeasureText("Ag", font, new Size(int.MaxValue, int.MaxValue), OneLine).Height;
+        }
+
+        // Light leaking out around a black shape, bright at its edge and fading out: the corona.
+        void Corona(Graphics g, Func<float, GraphicsPath> shapeAt, float spread, float strength)
+        {
+            if (HighContrast || strength <= 0.01f || spread < 1) return;
+            int bands = Math.Max(4, (int)Math.Ceiling(spread / Math.Max(1f, F(1.2f))));
+            float step = spread / bands;
+            for (int i = 0; i < bands; i++)
+            {
+                float d = (i + 0.5f) * step, t = d / spread; // t: 0 at the edge, 1 at the outside
+                int a = (int)Math.Round(255 * strength * 0.6 * Math.Pow(1 - t, 2.1));
+                if (a <= 0) continue;
+                using (var path = shapeAt(d))
+                using (var pen = new Pen(Color.FromArgb(Math.Min(255, a), Mix(Moon, Deep, t)), step + 0.4f))
+                    g.DrawPath(pen, path);
+            }
+        }
+
+        public void CoronaRect(Graphics g, RectangleF r, float radius, float spread, float strength)
+        {
+            Corona(g, d => Icons.Rounded(RectangleF.Inflate(r, d, d), radius + d), spread, strength);
+        }
+
+        public void CoronaCircle(Graphics g, PointF c, float r, float spread, float strength)
+        {
+            Corona(g, d => Circle(c, r + d), spread, strength);
+        }
+
+        static GraphicsPath Circle(PointF c, float r)
+        {
+            var p = new GraphicsPath();
+            p.AddEllipse(c.X - r, c.Y - r, 2 * r, 2 * r);
+            return p;
+        }
+
+        // A black moon with a bright rim and its corona: "on", in OLED Saver's look.
+        public void Eclipse(Graphics g, PointF c, float r, float spread, float strength)
+        {
+            CoronaCircle(g, c, r, spread, strength);
+            using (var b = new SolidBrush(MoonBody)) g.FillEllipse(b, c.X - r, c.Y - r, 2 * r, 2 * r);
+            using (var pen = new Pen(HighContrast ? Hot : Color.FromArgb(225, Hot), Math.Max(1f, F(1.1f))))
+                g.DrawEllipse(pen, c.X - r, c.Y - r, 2 * r, 2 * r);
+        }
+
+        // The diamond-ring spark from the icon: where the light breaks out first.
+        public void Sparkle(Graphics g, PointF c, float size)
+        {
+            if (size < 1) return;
+            CoronaCircle(g, c, 0, size * 1.15f, 0.85f);
+            float d = Math.Max(F(0.55f), size * 0.1f);
+            using (var b = new SolidBrush(Spark))
+            {
+                g.FillPolygon(b, new[] {
+                    new PointF(c.X - size, c.Y), new PointF(c.X - d, c.Y - d), new PointF(c.X, c.Y - size), new PointF(c.X + d, c.Y - d),
+                    new PointF(c.X + size, c.Y), new PointF(c.X + d, c.Y + d), new PointF(c.X, c.Y + size), new PointF(c.X - d, c.Y + d) });
+                g.FillEllipse(b, c.X - d * 1.7f, c.Y - d * 1.7f, d * 3.4f, d * 3.4f);
+            }
+        }
+
+        // A bright picture (what a screen shows), as on the website: a low sun over a dusk gradient.
+        public static void Scene(Graphics g, Rectangle r)
+        {
+            if (r.Width < 2 || r.Height < 2) return;
+            var grow = Rectangle.Inflate(r, 1, 1); // GDI+ wraps the gradient's last colour onto the first pixel otherwise
+            using (var lg = new LinearGradientBrush(grow, Color.Black, Color.Black, 28f))
+            {
+                var blend = new ColorBlend();
+                blend.Colors = new[] { Rgb(0x1E3A8A), Rgb(0x7C3AED), Rgb(0xF472B6), Rgb(0xFBBF24) };
+                blend.Positions = new[] { 0f, 0.45f, 0.72f, 1f };
+                lg.InterpolationColors = blend;
+                g.FillRectangle(lg, r);
+            }
+            float sr = Math.Min(r.Width, r.Height) * 0.2f;
+            float sx = r.X + r.Width * 0.3f, sy = r.Y + r.Height * 0.38f;
+            var old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var sun = new SolidBrush(Rgb(0xFFD27A))) g.FillEllipse(sun, sx - sr, sy - sr, 2 * sr, 2 * sr);
+            g.SmoothingMode = old;
+        }
+
+        // Every other pixel (cell) black, like the pixel pattern itself.
+        public static void Checker(Graphics g, Rectangle r, int cell, int phase)
+        {
+            var old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.None;
+            for (int y = r.Top, row = 0; y < r.Bottom; y += cell, row++)
+                for (int x = r.Left, col = 0; x < r.Right; x += cell, col++)
+                    if (((row + col + phase) & 1) == 0)
+                        g.FillRectangle(Brushes.Black, x, y, Math.Min(cell, r.Right - x), Math.Min(cell, r.Bottom - y));
+            g.SmoothingMode = old;
+        }
+
+        // Fills a shape with a picture, with smooth (anti-aliased) edges, which clipping can't give.
+        public static void FillWith(Graphics g, GraphicsPath shape, Bitmap art, PointF origin)
+        {
+            using (var brush = new TextureBrush(art))
+            {
+                brush.WrapMode = WrapMode.Clamp;
+                brush.TranslateTransform(origin.X, origin.Y);
+                g.FillPath(brush, shape);
+            }
+        }
+
+        public void Dispose()
+        {
+            TitleFont.Dispose(); HeadFont.Dispose(); TextFont.Dispose(); LabelFont.Dispose();
+            SmallFont.Dispose(); MonoFont.Dispose(); DigitFont.Dispose();
+        }
+    }
+
+    // A control that draws itself with the window's skin.
+    class SkinnedControl : Control
+    {
+        protected Skin skin;
+
+        public SkinnedControl()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.StandardDoubleClick, false); // two quick clicks are two clicks
+        }
+
+        public virtual void SetSkin(Skin s)
+        {
+            skin = s;
+            BackColor = s.Bg;
+            Invalidate();
+        }
+
+        // a focus ring only while you use the keyboard, like Windows' own controls
+        protected bool KeyboardFocus { get { return Focused && ShowFocusCues; } }
+
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+        protected override void OnChangeUICues(UICuesEventArgs e) { base.OnChangeUICues(e); Invalidate(); }
+        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+
+        protected void FocusRing(Graphics g, RectangleF r, float radius)
+        {
+            using (var path = Icons.Rounded(r, radius))
+            using (var pen = new Pen(skin.Ink, skin.F(2)))
+                g.DrawPath(pen, path);
+        }
+    }
+
+    // The page the window's text is painted on; it holds all the other parts.
+    class Canvas : Control
+    {
+        public Canvas()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+        }
+    }
+
+    // Your monitors as they stand on your desk. A protected screen is a black moon with a blue
+    // corona; a screen left alone is a dim outline. Click one, or use the arrows and Space, to switch it.
+    class DeskMap : SkinnedControl
+    {
         readonly List<DisplayInfo> displays;
         readonly HashSet<string> selected;
-        readonly List<Rectangle> tiles = new List<Rectangle>();
-        readonly Font nameFont, subFont;
-        int hover = -1;
+        readonly float[] glow;
+        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer();
+        RectangleF[] screens = new RectangleF[0];
+        float deskY;
+        int hover = -1, current;
 
         public event EventHandler SelectionChanged;
 
-        public MonitorMap(List<DisplayInfo> displays, HashSet<string> selected, Font baseFont)
+        public DeskMap(List<DisplayInfo> displays, HashSet<string> selected)
         {
             this.displays = displays;
             this.selected = selected;
-            nameFont = new Font(baseFont.FontFamily, baseFont.SizeInPoints, FontStyle.Bold);
-            subFont = new Font(baseFont.FontFamily, baseFont.SizeInPoints * 0.9f);
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                     ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            BackColor = Color.FromArgb(240, 240, 240);
+            glow = new float[displays.Count];
+            current = -1;
+            for (int i = 0; i < displays.Count; i++)
+            {
+                glow[i] = IsOn(i) ? 1 : 0;
+                if (current < 0 && IsOn(i)) current = i;
+            }
+            if (current < 0) current = Math.Max(0, displays.FindIndex(d => d.Primary));
+            TabStop = displays.Count > 0;
+            AccessibleName = "Screens to protect";
+            AccessibleRole = AccessibleRole.List;
+            anim.Interval = 15;
+            anim.Tick += delegate { Animate(); };
         }
 
-        void ComputeTiles()
+        bool IsOn(int i) { return selected.Contains(displays[i].Key); }
+
+        string Describe(int i)
         {
-            tiles.Clear();
-            if (displays.Count == 0) return;
+            DisplayInfo d = displays[i];
+            string s = d.FriendlyName;
+            if (d.Position.Length > 0) s += ", " + d.Position;
+            s += ", " + d.Bounds.Width + " by " + d.Bounds.Height;
+            if (d.Primary) s += ", main display";
+            return s;
+        }
+
+        void Arrange()
+        {
+            int n = displays.Count;
+            if (screens.Length != n) screens = new RectangleF[n];
+            if (n == 0) return;
             Rectangle all = displays[0].Bounds;
             foreach (var d in displays) all = Rectangle.Union(all, d.Bounds);
-
-            int pad = Math.Max(8, Height / 12);
-            Rectangle area = Rectangle.Inflate(ClientRectangle, -pad, -pad);
-            float k = Math.Min(area.Width / (float)all.Width, area.Height / (float)all.Height);
-            float ox = area.X + (area.Width - all.Width * k) / 2f;
-            float oy = area.Y + (area.Height - all.Height * k) / 2f;
-            int gap = Math.Max(2, Height / 50);
-            foreach (var d in displays)
+            Skin k = skin;
+            float top = k.F(22), side = k.F(30), stand = k.F(18), labels = k.F(48);
+            float availW = Width - 2 * side, availH = Height - top - stand - labels;
+            float scale = Math.Min(availW / all.Width, availH / all.Height);
+            float ox = (Width - all.Width * scale) / 2f, oy = top + (availH - all.Height * scale);
+            float gap = k.F(5), bottom = 0;
+            for (int i = 0; i < n; i++)
             {
-                var r = new Rectangle(
-                    (int)Math.Round(ox + (d.Bounds.X - all.X) * k), (int)Math.Round(oy + (d.Bounds.Y - all.Y) * k),
-                    (int)Math.Round(d.Bounds.Width * k), (int)Math.Round(d.Bounds.Height * k));
-                tiles.Add(Rectangle.Inflate(r, -gap, -gap));
+                Rectangle b = displays[i].Bounds;
+                var r = new RectangleF(ox + (b.X - all.X) * scale, oy + (b.Y - all.Y) * scale, b.Width * scale, b.Height * scale);
+                r.Inflate(-gap, -gap);
+                screens[i] = r;
+                bottom = Math.Max(bottom, r.Bottom);
             }
+            deskY = bottom + stand;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            ComputeTiles();
+            Skin k = skin;
             Graphics g = e.Graphics;
-            g.Clear(BackColor);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            float radius = Math.Max(3f, Height / 28f);
-
-            for (int i = 0; i < displays.Count; i++)
+            g.Clear(k.Bg);
+            if (displays.Count == 0)
             {
-                DisplayInfo d = displays[i];
-                Rectangle r = tiles[i];
-                if (r.Width < 4 || r.Height < 4) continue;
-                bool on = selected.Contains(d.Key);
-                bool hot = i == hover;
-
-                Color fill = on ? Color.Black : (hot ? Color.FromArgb(232, 241, 251) : Color.White);
-                Color border = on || hot ? Accent : Color.FromArgb(160, 160, 160);
-                float bw = on ? Math.Max(2f, Height / 55f) : Math.Max(1f, Height / 150f);
-
-                using (var path = Icons.Rounded(new RectangleF(r.X + bw / 2, r.Y + bw / 2, r.Width - bw, r.Height - bw), radius))
-                using (var fb = new SolidBrush(fill))
-                using (var pen = new Pen(border, bw))
-                {
-                    g.FillPath(fb, path);
-                    g.DrawPath(pen, path);
-                }
-
-                string sub = on ? "\u2713 Protected" : "Left alone";
-                Color nameColor = on ? Color.White : Color.FromArgb(30, 30, 30);
-                Color subColor = on ? Color.FromArgb(110, 190, 255) : Color.FromArgb(110, 110, 110);
-                const TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis |
-                                              TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
-                int avail = r.Width - 8;
-                using (var nf = FitFont(g, d.FriendlyName, nameFont, avail))
-                using (var sf = FitFont(g, sub, subFont, avail))
-                {
-                    int nameH = TextRenderer.MeasureText(g, "Ag", nf).Height;
-                    int subH = TextRenderer.MeasureText(g, "Ag", sf).Height;
-                    int top = r.Y + (r.Height - nameH - subH) / 2;
-                    TextRenderer.DrawText(g, d.FriendlyName, nf, new Rectangle(r.X + 4, top, avail, nameH), nameColor, flags);
-                    TextRenderer.DrawText(g, sub, sf, new Rectangle(r.X + 4, top + nameH, avail, subH), subColor, flags);
-                }
+                TextRenderer.DrawText(g, "No screens found.", k.TextFont, ClientRectangle, k.Warm, Skin.Centered | TextFormatFlags.VerticalCenter);
+                return;
             }
+            Arrange();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float radius = k.F(7);
+
+            // the desk the stands rest on: a faint line that fades out at both ends
+            float left = screens.Min(r => r.Left) - k.F(60), right = screens.Max(r => r.Right) + k.F(60);
+            using (var brush = new LinearGradientBrush(new PointF(left - 1, 0), new PointF(right + 1, 0), Color.Transparent, Color.Transparent))
+            {
+                var blend = new ColorBlend();
+                blend.Colors = new[] { Color.FromArgb(0, k.Line), k.Line, k.Line, Color.FromArgb(0, k.Line) };
+                blend.Positions = new[] { 0f, 0.2f, 0.8f, 1f };
+                brush.InterpolationColors = blend;
+                g.FillRectangle(brush, left, deskY, right - left, Math.Max(1f, k.F(1)));
+            }
+
+            // coronas first, so a screen stands in front of its neighbour's light
+            for (int i = 0; i < screens.Length; i++)
+            {
+                float s = glow[i];
+                if (i == hover) s = Math.Max(s, 0.3f) + (IsOn(i) ? 0.15f : 0);
+                k.CoronaRect(g, screens[i], radius, k.F(22), s);
+            }
+            for (int i = 0; i < screens.Length; i++) DrawScreen(g, i, radius);
         }
 
-        // Shrinks the font (down to 60%) so names fit on narrow screens, e.g. a portrait monitor.
-        static Font FitFont(Graphics g, string text, Font f, int width)
+        void DrawScreen(Graphics g, int i, float radius)
         {
-            const TextFormatFlags measure = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
-            float size = f.SizeInPoints;
-            var font = new Font(f.FontFamily, size, f.Style);
-            while (size > f.SizeInPoints * 0.6f &&
-                   TextRenderer.MeasureText(g, text, font, new Size(int.MaxValue, int.MaxValue), measure).Width > width - 2)
+            Skin k = skin;
+            DisplayInfo d = displays[i];
+            RectangleF r = screens[i];
+            bool on = IsOn(i), hot = i == hover;
+            float s = glow[i];
+
+            // the stand
+            float neck = Math.Max(k.F(7), Math.Min(k.F(30), r.Width * 0.14f));
+            using (var b = new SolidBrush(k.Bezel))
+            {
+                g.FillRectangle(b, r.X + (r.Width - neck) / 2, r.Bottom, neck, deskY - r.Bottom);
+                using (var foot = Icons.Rounded(new RectangleF(r.X + (r.Width - neck * 2.8f) / 2, deskY - k.F(3), neck * 2.8f, k.F(4)), k.F(2)))
+                    g.FillPath(b, foot);
+            }
+
+            // the screen: a black moon with a bright rim, or a dim outline
+            using (var path = Icons.Rounded(r, radius))
+            {
+                using (var fill = new SolidBrush(on ? k.MoonBody : k.Panel)) g.FillPath(fill, path);
+                Color edge = on ? Skin.Mix(k.EdgeHot, k.Hot, s) : (hot ? k.EdgeHot : k.Edge);
+                using (var pen = new Pen(edge, on ? k.F(1.4f) : k.F(1))) g.DrawPath(pen, path);
+            }
+            if (on) k.Sparkle(g, new PointF(r.Right - radius * 0.55f, r.Top + radius * 0.55f), k.F(9) * s);
+
+            // its name and resolution
+            const TextFormatFlags flags = Skin.Centered;
+            string res = d.Bounds.Width + " × " + d.Bounds.Height;
+            Rectangle tr = Rectangle.Round(RectangleF.Inflate(r, -k.F(5), -k.F(4)));
+            using (var nf = Fit(g, d.FriendlyName, k.LabelFont, tr.Width, 0.6f))
+            {
+                int lines = 1;
+                Font rf = Fit(g, res, k.MonoFont, tr.Width, 0.85f);
+                if (TextRenderer.MeasureText(g, res, rf, new Size(int.MaxValue, int.MaxValue), Skin.OneLine).Width > tr.Width)
+                {
+                    rf.Dispose();
+                    lines = 2;
+                    string wider = d.Bounds.Width + " ×";
+                    rf = Fit(g, wider, k.MonoFont, tr.Width, 0.7f);
+                    if (TextRenderer.MeasureText(g, wider, rf, new Size(int.MaxValue, int.MaxValue), Skin.OneLine).Width > tr.Width)
+                        lines = 0; // too narrow for numbers: the name alone
+                }
+                using (rf)
+                {
+                    int nh = Skin.LineHeight(nf), lh = Skin.LineHeight(rf), rh = lh * lines;
+                    bool both = lines > 0 && tr.Height >= nh + rh + k.S(4);
+                    int ty = tr.Y + (tr.Height - (both ? nh + rh + k.S(2) : nh)) / 2;
+                    TextRenderer.DrawText(g, d.FriendlyName, nf, new Rectangle(tr.X, ty, tr.Width, nh), on ? k.Ink : k.Ink2, flags);
+                    if (both)
+                    {
+                        Color c = on ? k.MoonInk : k.Muted;
+                        int ry = ty + nh + k.S(2);
+                        if (lines == 1) TextRenderer.DrawText(g, res, rf, new Rectangle(tr.X, ry, tr.Width, lh), c, flags);
+                        else
+                        {
+                            TextRenderer.DrawText(g, d.Bounds.Width + " ×", rf, new Rectangle(tr.X, ry, tr.Width, lh), c, flags);
+                            TextRenderer.DrawText(g, d.Bounds.Height.ToString(), rf, new Rectangle(tr.X, ry + lh, tr.Width, lh), c, flags);
+                        }
+                    }
+                }
+            }
+
+            // under the desk: what happens to it, and where it is
+            int lw = (int)(r.Width + k.F(14)), lx = (int)(r.X + r.Width / 2 - lw / 2f);
+            int ly = (int)(deskY + k.F(9));
+            int sh = Skin.LineHeight(k.LabelFont);
+            using (var sf = Fit(g, on ? "Protected" : "Left alone", k.LabelFont, lw, 0.6f))
+                TextRenderer.DrawText(g, on ? "Protected" : "Left alone", sf, new Rectangle(lx, ly, lw, sh), on ? k.MoonInk : k.Muted, flags);
+            string where = d.Position;
+            if (d.Primary) where += (where.Length > 0 ? " · " : "") + "main display";
+            if (where.Length > 0)
+                TextRenderer.DrawText(g, where, k.MonoFont, new Rectangle(lx - k.S(4), ly + sh + k.S(1), lw + k.S(8), Height - ly - sh),
+                                      k.Muted, Skin.Wrap | TextFormatFlags.HorizontalCenter);
+
+            if (KeyboardFocus && i == current)
+                FocusRing(g, RectangleF.Inflate(r, k.F(6), k.F(6)), radius + k.F(6));
+        }
+
+        // Shrinks a font (down to a share of its size) so a name fits a narrow screen, e.g. a portrait monitor.
+        static Font Fit(Graphics g, string text, Font f, int width, float least)
+        {
+            float size = f.Size;
+            var font = new Font(f.FontFamily, size, f.Style, GraphicsUnit.Pixel);
+            while (size > f.Size * least &&
+                   TextRenderer.MeasureText(g, text, font, new Size(int.MaxValue, int.MaxValue), Skin.OneLine).Width > width)
             {
                 font.Dispose();
-                size *= 0.94f;
-                font = new Font(f.FontFamily, size, f.Style);
+                size *= 0.93f;
+                font = new Font(f.FontFamily, size, f.Style, GraphicsUnit.Pixel);
             }
             return font;
         }
 
         int HitTest(Point p)
         {
-            ComputeTiles();
-            for (int i = 0; i < tiles.Count; i++)
-                if (tiles[i].Contains(p)) return i;
+            for (int i = 0; i < screens.Length; i++)
+            {
+                RectangleF r = screens[i];
+                // the screen, its stand and its words below
+                if (new RectangleF(r.X, r.Y, r.Width, Height - r.Y).Contains(p)) return i;
+            }
             return -1;
+        }
+
+        public void Flip(int i)
+        {
+            if (i < 0 || i >= displays.Count) return;
+            string key = displays[i].Key;
+            if (!selected.Remove(key)) selected.Add(key);
+            current = i;
+            anim.Start();
+            Invalidate();
+            if (SelectionChanged != null) SelectionChanged(this, EventArgs.Empty);
+            AccessibilityNotifyClients(AccessibleEvents.StateChange, i);
+        }
+
+        void Animate()
+        {
+            bool more = false;
+            for (int i = 0; i < glow.Length; i++)
+            {
+                float target = IsOn(i) ? 1 : 0;
+                if (glow[i] < target) glow[i] = Math.Min(target, glow[i] + 0.09f);
+                else if (glow[i] > target) glow[i] = Math.Max(target, glow[i] - 0.12f);
+                if (glow[i] != target) more = true;
+            }
+            Invalidate();
+            if (!more) anim.Stop();
+        }
+
+        void MoveTo(int i)
+        {
+            if (displays.Count == 0) return;
+            current = Math.Max(0, Math.Min(displays.Count - 1, i));
+            Invalidate();
+            AccessibilityNotifyClients(AccessibleEvents.Focus, current);
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            switch (keyData & Keys.KeyCode)
+            {
+                case Keys.Left: case Keys.Right: case Keys.Up: case Keys.Down:
+                case Keys.Home: case Keys.End: case Keys.Space: case Keys.Enter:
+                    return (keyData & (Keys.Alt | Keys.Control)) == 0;
+            }
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            switch (e.KeyCode)
+            {
+                case Keys.Left: case Keys.Up: MoveTo(current - 1); break;
+                case Keys.Right: case Keys.Down: MoveTo(current + 1); break;
+                case Keys.Home: MoveTo(0); break;
+                case Keys.End: MoveTo(displays.Count - 1); break;
+                case Keys.Space: case Keys.Enter: Flip(current); break;
+                default: return;
+            }
+            e.Handled = true;
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            AccessibilityNotifyClients(AccessibleEvents.Focus, current);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -1134,16 +1743,752 @@ namespace OledSaver
             if (e.Button != MouseButtons.Left) return;
             int h = HitTest(e.Location);
             if (h < 0) return;
-            string key = displays[h].Key;
-            if (!selected.Remove(key)) selected.Add(key);
-            Invalidate();
-            if (SelectionChanged != null) SelectionChanged(this, EventArgs.Empty);
+            Focus();
+            Flip(h);
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new MapAccessible(this); }
+
+        class MapAccessible : ControlAccessibleObject
+        {
+            readonly DeskMap map;
+            public MapAccessible(DeskMap map) : base(map) { this.map = map; }
+            public override int GetChildCount() { return map.displays.Count; }
+            public override AccessibleObject GetChild(int index)
+            {
+                return index >= 0 && index < map.displays.Count ? new ScreenAccessible(map, index) : null;
+            }
+            public override AccessibleObject GetFocused()
+            {
+                return map.Focused && map.displays.Count > 0 ? GetChild(map.current) : base.GetFocused();
+            }
+        }
+
+        class ScreenAccessible : AccessibleObject
+        {
+            readonly DeskMap map;
+            readonly int index;
+            public ScreenAccessible(DeskMap map, int index) { this.map = map; this.index = index; }
+            public override string Name { get { return map.Describe(index); } }
+            public override AccessibleRole Role { get { return AccessibleRole.CheckButton; } }
+            public override AccessibleObject Parent { get { return map.AccessibilityObject; } }
+            public override string DefaultAction { get { return map.IsOn(index) ? "Leave alone" : "Protect"; } }
+            public override void DoDefaultAction() { map.Flip(index); }
+            public override AccessibleStates State
+            {
+                get
+                {
+                    AccessibleStates s = AccessibleStates.Focusable | AccessibleStates.Selectable;
+                    if (map.IsOn(index)) s |= AccessibleStates.Checked;
+                    if (map.Focused && map.current == index) s |= AccessibleStates.Focused;
+                    return s;
+                }
+            }
+            public override Rectangle Bounds
+            {
+                get
+                {
+                    if (index >= map.screens.Length) return Rectangle.Empty;
+                    return map.RectangleToScreen(Rectangle.Round(map.screens[index]));
+                }
+            }
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { nameFont.Dispose(); subFont.Dispose(); }
+            if (disposing) anim.Dispose();
             base.Dispose(disposing);
+        }
+    }
+
+    // One of the three "When I'm away" choices, with a little picture of what it does.
+    class ChoiceTile : SkinnedControl
+    {
+        public const int Eclipse = 0, Checkerboard = 1, Showing = 2;
+        public readonly string Value;
+        readonly string caption;
+        readonly int kind;
+        bool isChecked, hot;
+        int phase;
+
+        public event EventHandler Picked;
+        public event Action<int> Step;
+
+        public ChoiceTile(string value, string caption, int kind)
+        {
+            Value = value;
+            this.caption = caption;
+            this.kind = kind;
+            Text = caption;
+            AccessibleName = caption;
+        }
+
+        // room around the tile for its glow
+        public static int Inset(Skin k) { return k.S(6); }
+
+        public bool Checked
+        {
+            get { return isChecked; }
+            set
+            {
+                if (isChecked == value && TabStop == value) return;
+                isChecked = value;
+                TabStop = value; // like radio buttons: Tab lands on the picked one, the arrows move
+                Invalidate();
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+            }
+        }
+
+        public int Phase { set { if (phase == value) return; phase = value; if (kind == Checkerboard) Invalidate(); } }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Skin k = skin;
+            Graphics g = e.Graphics;
+            g.Clear(k.Bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float inset = Inset(k), radius = k.F(12);
+            var box = new RectangleF(inset, inset, Width - 2 * inset, Height - 2 * inset);
+            if (isChecked) k.CoronaRect(g, box, radius, inset, 0.5f);
+            bool kb = KeyboardFocus;
+            float bw = isChecked || kb ? k.F(1.6f) : k.F(1);
+            Color edge = kb ? k.Ink : isChecked ? k.Moon : hot ? k.EdgeHot : k.Edge;
+            using (var path = Icons.Rounded(RectangleF.Inflate(box, -bw / 2, -bw / 2), radius))
+            {
+                using (var b = new SolidBrush(isChecked ? k.ChipFill : (hot ? k.Panel : k.Bg))) g.FillPath(b, path);
+                using (var pen = new Pen(edge, bw)) g.DrawPath(pen, path);
+            }
+
+            // picked or not, also as a shape: a filled dot, or a ring
+            float dr = k.F(4.5f);
+            var dc = new PointF(box.X + k.F(13), box.Y + k.F(13));
+            if (isChecked) using (var b = new SolidBrush(k.Moon)) g.FillEllipse(b, dc.X - dr, dc.Y - dr, 2 * dr, 2 * dr);
+            else using (var pen = new Pen(k.Edge, k.F(1.2f))) g.DrawEllipse(pen, dc.X - dr, dc.Y - dr, 2 * dr, 2 * dr);
+
+            // the little monitor, on its stand above the name
+            int lh = Skin.LineHeight(k.LabelFont);
+            float pw = Math.Min(box.Width - k.F(34), k.F(96)), ph = pw * 0.58f;
+            float room = box.Bottom - lh - k.F(11) - k.F(15) - (box.Y + k.F(24));
+            if (ph > room) { ph = Math.Max(k.F(10), room); pw = ph / 0.58f; }
+            var screen = new RectangleF(box.X + (box.Width - pw) / 2, box.Y + k.F(24), pw, ph);
+            DrawMonitor(g, screen);
+
+            var cap = new Rectangle((int)box.X + k.S(4), (int)(box.Bottom - lh - k.F(11)), (int)box.Width - k.S(8), lh);
+            TextRenderer.DrawText(g, caption, k.LabelFont, cap, isChecked ? k.Ink : k.Ink2, Skin.Centered);
+        }
+
+        void DrawMonitor(Graphics g, RectangleF r)
+        {
+            Skin k = skin;
+            float rr = k.F(4);
+            // the stand
+            using (var b = new SolidBrush(k.Bezel))
+            {
+                float neck = Math.Max(k.F(5), r.Width * 0.12f);
+                g.FillRectangle(b, r.X + (r.Width - neck) / 2, r.Bottom, neck, k.F(7));
+                using (var foot = Icons.Rounded(new RectangleF(r.X + (r.Width - neck * 3) / 2, r.Bottom + k.F(6), neck * 3, k.F(3)), k.F(1.5f)))
+                    g.FillPath(b, foot);
+            }
+            if (kind == Eclipse)
+            {
+                k.CoronaRect(g, r, rr, k.F(9), isChecked ? 0.95f : 0.6f);
+                using (var path = Icons.Rounded(r, rr))
+                {
+                    using (var b = new SolidBrush(k.MoonBody)) g.FillPath(b, path);
+                    using (var pen = new Pen(Color.FromArgb(k.HighContrast ? 255 : 210, k.Hot), k.F(1.2f))) g.DrawPath(pen, path);
+                }
+                k.Sparkle(g, new PointF(r.Right - rr * 0.6f, r.Top + rr * 0.6f), k.F(5.5f));
+                return;
+            }
+            // a bezel round a picture, with the pattern over it or not
+            float bz = k.F(2.5f);
+            using (var path = Icons.Rounded(r, rr))
+            using (var b = new SolidBrush(k.Bezel))
+                g.FillPath(b, path);
+            var inner = Rectangle.Round(RectangleF.Inflate(r, -bz, -bz));
+            if (inner.Width < 2 || inner.Height < 2) return;
+            using (var art = new Bitmap(inner.Width, inner.Height))
+            {
+                using (var ag = Graphics.FromImage(art))
+                {
+                    var all = new Rectangle(0, 0, inner.Width, inner.Height);
+                    Skin.Scene(ag, all);
+                    if (kind == Checkerboard) Skin.Checker(ag, all, Math.Max(2, k.S(2.2f)), phase);
+                }
+                using (var path = Icons.Rounded(inner, Math.Max(1f, rr - bz)))
+                    Skin.FillWith(g, path, art, inner.Location);
+            }
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            switch (keyData & Keys.KeyCode)
+            {
+                case Keys.Left: case Keys.Right: case Keys.Up: case Keys.Down:
+                    return (keyData & (Keys.Alt | Keys.Control)) == 0;
+            }
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            int delta = 0;
+            if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Up) delta = -1;
+            else if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Down) delta = 1;
+            else if (e.KeyCode == Keys.Space) { Pick(); e.Handled = true; return; }
+            if (delta != 0)
+            {
+                if (Step != null) Step(delta);
+                e.Handled = true;
+            }
+        }
+
+        void Pick() { if (Picked != null) Picked(this, EventArgs.Empty); }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hot = true; Cursor = Cursors.Hand; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = false; Invalidate(); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            Focus();
+            Pick();
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new TileAccessible(this); }
+
+        class TileAccessible : ControlAccessibleObject
+        {
+            readonly ChoiceTile t;
+            public TileAccessible(ChoiceTile t) : base(t) { this.t = t; }
+            public override AccessibleRole Role { get { return AccessibleRole.RadioButton; } }
+            public override AccessibleStates State
+            {
+                get { AccessibleStates s = base.State; if (t.isChecked) s |= AccessibleStates.Checked; return s; }
+            }
+            public override string DefaultAction { get { return "Select"; } }
+            public override void DoDefaultAction() { t.Pick(); }
+        }
+    }
+
+    // A number in large digits, with - and + either side. Type digits, use the arrow keys or
+    // the mouse wheel, or hold - or + to run.
+    class Stepper : SkinnedControl
+    {
+        readonly int min, max;
+        readonly string unit;
+        readonly bool twoDigits;
+        readonly System.Windows.Forms.Timer repeat = new System.Windows.Forms.Timer();
+        int value, hotPart, pressPart, lastTypeTick;
+        string typed = "";
+
+        public event EventHandler ValueChanged;
+
+        public Stepper(int min, int max, int value, string unit, bool twoDigits)
+        {
+            this.min = min;
+            this.max = max;
+            this.unit = unit;
+            this.twoDigits = twoDigits;
+            this.value = Math.Max(min, Math.Min(max, value));
+            hotPart = 2; // 2: the mouse isn't over it
+            TabStop = true;
+            repeat.Tick += delegate { repeat.Interval = 60; Nudge(pressPart); };
+        }
+
+        public int Value
+        {
+            get { return value; }
+            set
+            {
+                int v = Math.Max(min, Math.Min(max, value));
+                if (v == this.value) return;
+                this.value = v;
+                Invalidate();
+                if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+                AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
+            }
+        }
+
+        string Shown { get { return twoDigits ? value.ToString("00") : value.ToString(); } }
+        int Side { get { return skin.S(34); } }
+
+        int PartAt(Point p)
+        {
+            if (p.X < Side) return -1;
+            if (p.X >= Width - Side) return 1;
+            return 0;
+        }
+
+        void Nudge(int direction)
+        {
+            if (direction == 0) return;
+            typed = "";
+            Value = value + direction;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Skin k = skin;
+            Graphics g = e.Graphics;
+            g.Clear(k.Bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            bool focused = Focused;
+            float bw = focused ? k.F(1.6f) : k.F(1);
+            Color edge = KeyboardFocus ? k.Ink : focused ? k.Moon : hotPart != 2 ? k.EdgeHot : k.Edge;
+            using (var path = Icons.Rounded(new RectangleF(bw / 2, bw / 2, Width - bw, Height - bw), k.F(12)))
+            using (var pen = new Pen(edge, bw))
+                g.DrawPath(pen, path);
+
+            Sign(g, new RectangleF(0, 0, Side, Height), false, value > min, hotPart == -1);
+            Sign(g, new RectangleF(Width - Side, 0, Side, Height), true, value < max, hotPart == 1);
+
+            int dh = Skin.LineHeight(k.DigitFont), uh = Skin.LineHeight(k.SmallFont);
+            int top = (Height - dh - uh + k.S(4)) / 2;
+            var digits = new Rectangle(Side, top, Width - 2 * Side, dh);
+            TextRenderer.DrawText(g, Shown, k.DigitFont, digits, Enabled ? k.Ink : k.Disabled, Skin.Centered);
+            TextRenderer.DrawText(g, unit, k.SmallFont, new Rectangle(Side, top + dh - k.S(4), Width - 2 * Side, uh), k.Muted, Skin.Centered);
+            if (focused && typed.Length > 0)
+            {
+                // typing: a line under the digits
+                int tw = TextRenderer.MeasureText(g, Shown, k.DigitFont, new Size(int.MaxValue, int.MaxValue), Skin.OneLine).Width;
+                using (var pen = new Pen(k.Moon, k.F(1.5f)))
+                    g.DrawLine(pen, Width / 2f - tw / 2f, top + dh - k.F(4), Width / 2f + tw / 2f, top + dh - k.F(4));
+            }
+        }
+
+        void Sign(Graphics g, RectangleF r, bool plus, bool active, bool hot)
+        {
+            Skin k = skin;
+            float cx = r.X + r.Width / 2 + (plus ? -k.F(3) : k.F(3)), cy = r.Y + r.Height / 2, a = k.F(5.5f);
+            if (hot && active)
+                using (var b = new SolidBrush(k.Wash)) g.FillEllipse(b, cx - k.F(13), cy - k.F(13), k.F(26), k.F(26));
+            using (var pen = new Pen(!active ? k.Disabled : hot ? k.Ink : k.Ink2, k.F(1.7f)))
+            {
+                pen.StartCap = pen.EndCap = LineCap.Round;
+                g.DrawLine(pen, cx - a, cy, cx + a, cy);
+                if (plus) g.DrawLine(pen, cx, cy - a, cx, cy + a);
+            }
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            switch (keyData & Keys.KeyCode)
+            {
+                case Keys.Up: case Keys.Down: case Keys.PageUp: case Keys.PageDown: case Keys.Home: case Keys.End:
+                    return (keyData & (Keys.Alt | Keys.Control)) == 0;
+            }
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            switch (e.KeyCode)
+            {
+                case Keys.Up: Nudge(1); break;
+                case Keys.Down: Nudge(-1); break;
+                case Keys.PageUp: typed = ""; Value = value + 10; break;
+                case Keys.PageDown: typed = ""; Value = value - 10; break;
+                case Keys.Home: typed = ""; Value = min; break;
+                case Keys.End: typed = ""; Value = max; break;
+                default: return;
+            }
+            e.Handled = true;
+        }
+
+        protected override void OnKeyPress(KeyPressEventArgs e)
+        {
+            base.OnKeyPress(e);
+            if (e.KeyChar >= '0' && e.KeyChar <= '9')
+            {
+                // typing a number: digits add up for a moment, then a new number starts
+                if (unchecked(Environment.TickCount - lastTypeTick) > 1500) typed = "";
+                lastTypeTick = Environment.TickCount;
+                string next = typed + e.KeyChar;
+                int n;
+                if (!int.TryParse(next, out n) || n > max) next = e.KeyChar.ToString();
+                typed = next.TrimStart('0');
+                if (typed.Length == 0) typed = "0";
+                int parsed = int.Parse(typed);
+                Value = parsed;
+                Invalidate();
+                e.Handled = true;
+            }
+            else if (e.KeyChar == '\b')
+            {
+                lastTypeTick = Environment.TickCount;
+                string s = (typed.Length > 0 ? typed : value.ToString());
+                typed = s.Length > 1 ? s.Substring(0, s.Length - 1) : "0";
+                Value = int.Parse(typed);
+                Invalidate();
+                e.Handled = true;
+            }
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            typed = "";
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int p = PartAt(e.Location);
+            Cursor = p != 0 ? Cursors.Hand : Cursors.Default;
+            if (p == hotPart) return;
+            hotPart = p;
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hotPart = PartAt(PointToClient(MousePosition)); Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hotPart = 2; repeat.Stop(); Invalidate(); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            Focus();
+            pressPart = PartAt(e.Location);
+            if (pressPart == 0) return;
+            Nudge(pressPart);
+            repeat.Interval = 420; // hold to keep going
+            repeat.Start();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); repeat.Stop(); }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            Nudge(e.Delta > 0 ? 1 : -1);
+        }
+
+        public override void SetSkin(Skin s)
+        {
+            base.SetSkin(s);
+            hotPart = 2;
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new StepperAccessible(this); }
+
+        class StepperAccessible : ControlAccessibleObject
+        {
+            readonly Stepper s;
+            public StepperAccessible(Stepper s) : base(s) { this.s = s; }
+            public override AccessibleRole Role { get { return AccessibleRole.SpinButton; } }
+            public override string Value
+            {
+                get { return s.Value.ToString(); }
+                set { int v; if (int.TryParse(value, out v)) s.Value = v; }
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) repeat.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    // An on/off switch with its words; on, the knob is a little eclipse. The whole row is clickable.
+    class Toggle : SkinnedControl
+    {
+        readonly string text, help;
+        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer();
+        bool on, hot;
+        float pos;
+
+        public event EventHandler CheckedChanged;
+
+        public Toggle(string text, string help, bool on)
+        {
+            this.text = text;
+            this.help = help;
+            this.on = on;
+            pos = on ? 1 : 0;
+            Text = text;
+            TabStop = true;
+            anim.Interval = 15;
+            anim.Tick += delegate
+            {
+                float target = this.on ? 1 : 0;
+                pos = pos < target ? Math.Min(target, pos + 0.2f) : Math.Max(target, pos - 0.2f);
+                if (pos == target) anim.Stop();
+                Invalidate();
+            };
+        }
+
+        public bool Checked
+        {
+            get { return on; }
+            set
+            {
+                if (on == value) return;
+                on = value;
+                anim.Start();
+                Invalidate();
+                if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+            }
+        }
+
+        int TextX { get { return skin.S(62); } }
+
+        public int HeightFor(int width)
+        {
+            Skin k = skin;
+            int w = width - TextX;
+            int h = k.S(6) + Skin.Measure(text, k.TextFont, w, Skin.Wrap).Height;
+            if (help != null) h += k.S(3) + Skin.Measure(help, k.SmallFont, w, Skin.Wrap).Height;
+            return Math.Max(h, k.S(32)) + k.S(2);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Skin k = skin;
+            Graphics g = e.Graphics;
+            g.Clear(k.Bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var track = new RectangleF(k.F(4), k.F(5), k.F(44), k.F(24));
+            float r = track.Height / 2;
+            using (var path = Icons.Rounded(track, r))
+            {
+                using (var b = new SolidBrush(Skin.Mix(k.Panel, k.Deep, pos))) g.FillPath(b, path);
+                Color edge = pos > 0.5f ? Skin.Mix(k.Deep, k.Moon, 0.45f) : (hot ? k.EdgeHot : k.Edge);
+                using (var pen = new Pen(edge, k.F(1))) g.DrawPath(pen, path);
+            }
+            float kr = r - k.F(4.5f);
+            var c = new PointF(track.X + r + (track.Width - 2 * r) * pos, track.Y + r);
+            if (pos > 0.5f) k.Eclipse(g, c, kr, k.F(4), (pos - 0.5f) * 2);
+            else using (var b = new SolidBrush(hot ? k.Ink2 : k.Muted)) g.FillEllipse(b, c.X - kr, c.Y - kr, 2 * kr, 2 * kr);
+            if (KeyboardFocus) FocusRing(g, RectangleF.Inflate(track, k.F(3), k.F(3)), r + k.F(3));
+
+            int w = Width - TextX;
+            int th = Skin.Measure(text, k.TextFont, w, Skin.Wrap).Height;
+            TextRenderer.DrawText(g, text, k.TextFont, new Rectangle(TextX, k.S(6), w, th), Enabled ? k.Ink : k.Disabled, Skin.Wrap);
+            if (help != null)
+            {
+                int hy = k.S(6) + th + k.S(3);
+                TextRenderer.DrawText(g, help, k.SmallFont, new Rectangle(TextX, hy, w, Height - hy), k.Muted, Skin.Wrap);
+            }
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            base.OnClick(e);
+            Focus();
+            Checked = !Checked;
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Space) { Checked = !Checked; e.Handled = true; }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hot = true; Cursor = Cursors.Hand; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = false; Invalidate(); }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new ToggleAccessible(this); }
+
+        class ToggleAccessible : ControlAccessibleObject
+        {
+            readonly Toggle t;
+            public ToggleAccessible(Toggle t) : base(t) { this.t = t; }
+            public override AccessibleRole Role { get { return AccessibleRole.CheckButton; } }
+            public override string Description { get { return t.help; } }
+            public override AccessibleStates State
+            {
+                get { AccessibleStates s = base.State; if (t.on) s |= AccessibleStates.Checked; return s; }
+            }
+            public override string DefaultAction { get { return t.on ? "Uncheck" : "Check"; } }
+            public override void DoDefaultAction() { t.Checked = !t.Checked; }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) anim.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    enum ButtonLook { Solid, Ghost, Chip }
+
+    class FlatButton : SkinnedControl, IButtonControl
+    {
+        public const int NoGlyph = 0, EclipseGlyph = 1, CheckerGlyph = 2;
+        readonly ButtonLook look;
+        bool hot, down, isSelected;
+        public int Glyph;
+
+        public FlatButton(string text, ButtonLook look)
+        {
+            Text = text;
+            this.look = look;
+            TabStop = true;
+        }
+
+        public DialogResult DialogResult { get; set; }
+        public void NotifyDefault(bool value) { }
+        public void PerformClick() { if (Enabled && Visible) OnClick(EventArgs.Empty); }
+
+        public bool Selected
+        {
+            set { if (isSelected == value) return; isSelected = value; Invalidate(); }
+        }
+
+        Font TextFont { get { return skin.LabelFont; } }
+
+        public int PreferredWidth()
+        {
+            int tw = TextRenderer.MeasureText(Text, TextFont, new Size(int.MaxValue, int.MaxValue), Skin.OneLine).Width;
+            int padding = look == ButtonLook.Chip ? skin.S(12) : skin.S(20);
+            return tw + 2 * padding + (Glyph != NoGlyph ? skin.S(22) : 0);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Skin k = skin;
+            Graphics g = e.Graphics;
+            g.Clear(k.Bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            bool kb = KeyboardFocus;
+            float bw = k.F(1);
+            Color fill, edge, ink;
+            if (look == ButtonLook.Solid)
+            {
+                fill = !Enabled ? k.Line : down ? Skin.Mix(k.SolidFill, k.Bg, 0.18f) : hot ? k.SolidHot : k.SolidFill;
+                edge = fill;
+                ink = Enabled ? k.SolidText : k.Disabled;
+            }
+            else if (look == ButtonLook.Ghost)
+            {
+                fill = down ? k.Wash : hot ? k.Panel : k.Bg;
+                edge = !Enabled ? k.Line : kb ? k.Ink : hot ? k.EdgeHot : k.Edge;
+                ink = Enabled ? k.Ink : k.Disabled;
+                if (kb) bw = k.F(2);
+            }
+            else
+            {
+                fill = isSelected ? k.ChipFill : hot ? k.Panel : k.Bg;
+                edge = kb ? k.Ink : isSelected ? k.Moon : hot ? k.EdgeHot : k.Edge;
+                ink = isSelected ? k.MoonInk : k.Ink2;
+                if (isSelected || kb) bw = k.F(1.5f);
+            }
+            var box = new RectangleF(bw / 2, bw / 2, Width - bw, Height - bw);
+            float radius = look == ButtonLook.Chip ? box.Height / 2 : k.F(10);
+            using (var path = Icons.Rounded(box, radius))
+            {
+                using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+                using (var pen = new Pen(edge, bw)) g.DrawPath(pen, path);
+            }
+            if (look == ButtonLook.Solid && kb)
+                using (var path = Icons.Rounded(RectangleF.Inflate(box, -k.F(3), -k.F(3)), radius - k.F(3)))
+                using (var pen = new Pen(k.Bg, k.F(1.6f)))
+                    g.DrawPath(pen, path);
+
+            int tw = TextRenderer.MeasureText(g, Text, TextFont, new Size(int.MaxValue, int.MaxValue), Skin.OneLine).Width;
+            int gw = Glyph != NoGlyph ? k.S(22) : 0;
+            int x = (Width - tw - gw) / 2;
+            if (Glyph != NoGlyph)
+            {
+                var c = new PointF(x + k.F(7), Height / 2f);
+                if (Glyph == EclipseGlyph)
+                {
+                    if (Enabled) k.Eclipse(g, c, k.F(5), k.F(3), 0.9f);
+                    else using (var pen = new Pen(k.Disabled, k.F(1.1f))) g.DrawEllipse(pen, c.X - k.F(5), c.Y - k.F(5), k.F(10), k.F(10));
+                }
+                else
+                {
+                    int cell = Math.Max(2, k.S(3.4f)), x0 = (int)(c.X - cell * 1.5f), y0 = (int)(c.Y - cell * 1.5f);
+                    using (var b = new SolidBrush(Enabled ? k.MoonInk : k.Disabled))
+                        for (int row = 0; row < 3; row++)
+                            for (int col = 0; col < 3; col++)
+                                if (((row + col) & 1) == 0) g.FillRectangle(b, x0 + col * cell, y0 + row * cell, cell, cell);
+                }
+            }
+            TextRenderer.DrawText(g, Text, TextFont, new Rectangle(x + gw, 0, tw + 2, Height), ink,
+                                  Skin.OneLine | TextFormatFlags.VerticalCenter);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hot = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = false; down = false; Invalidate(); }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { down = true; Invalidate(); } }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); down = false; Invalidate(); }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Space) { down = true; Invalidate(); e.Handled = true; }
+        }
+
+        protected override void OnKeyUp(KeyEventArgs e)
+        {
+            base.OnKeyUp(e);
+            if (e.KeyCode == Keys.Space && down) { down = false; Invalidate(); PerformClick(); e.Handled = true; }
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new ButtonAccessible(this); }
+
+        class ButtonAccessible : ControlAccessibleObject
+        {
+            readonly FlatButton b;
+            public ButtonAccessible(FlatButton b) : base(b) { this.b = b; }
+            public override AccessibleRole Role { get { return AccessibleRole.PushButton; } }
+            public override string DefaultAction { get { return "Press"; } }
+            public override void DoDefaultAction() { b.PerformClick(); }
+        }
+    }
+
+    // The pixel pattern, magnified: a bright picture with every other square black, the
+    // halves taking turns.
+    class PatternLens : SkinnedControl
+    {
+        int phase;
+
+        public PatternLens()
+        {
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+            AccessibleRole = AccessibleRole.Graphic;
+            AccessibleName = "The pixel pattern, magnified";
+        }
+
+        public int Phase { set { if (phase == value) return; phase = value; Invalidate(); } }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Skin k = skin;
+            Graphics g = e.Graphics;
+            g.Clear(k.Bg);
+            if (Width < 4 || Height < 4) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var art = new Bitmap(Width, Height))
+            {
+                using (var ag = Graphics.FromImage(art))
+                {
+                    Skin.Scene(ag, new Rectangle(0, 0, Width, Height));
+                    Skin.Checker(ag, new Rectangle(0, 0, Width, Height), Math.Max(3, k.S(8)), phase);
+                }
+                using (var path = Icons.Rounded(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), k.F(14)))
+                {
+                    Skin.FillWith(g, path, art, PointF.Empty);
+                    using (var pen = new Pen(k.Line, k.F(1))) g.DrawPath(pen, path);
+                }
+            }
+            // a tag, like a magnifier's
+            const string tag = "1 square = 1 pixel";
+            Size ts = TextRenderer.MeasureText(g, tag, k.MonoFont, new Size(int.MaxValue, int.MaxValue), Skin.OneLine);
+            var pill = new RectangleF(k.F(10), Height - k.F(10) - ts.Height - k.F(8), ts.Width + k.F(16), ts.Height + k.F(8));
+            using (var path = Icons.Rounded(pill, k.F(6)))
+            using (var b = new SolidBrush(k.HighContrast ? k.Bg : Color.FromArgb(215, 0, 0, 0)))
+                g.FillPath(b, path);
+            TextRenderer.DrawText(g, tag, k.MonoFont, Rectangle.Round(pill), k.Ink,
+                                  Skin.Centered | TextFormatFlags.VerticalCenter);
         }
     }
 
@@ -1600,7 +2945,7 @@ namespace OledSaver
         // the light, so only its corona and a diamond-ring spark show: black
         // pixels are the cure. Paused, the corona turns amber and the moon shows
         // pause bars. Drawn on a 64-unit grid, like docs/oled-saver.svg.
-        static Bitmap Render(bool paused, int size)
+        public static Bitmap Render(bool paused, int size)
         {
             float k = size / 64f;
             bool tiny = size < 32;
@@ -1813,10 +3158,8 @@ namespace OledSaver
 
         // ---- DPI
         [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
-        [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] static extern uint GetDpiForSystem();
-        static readonly IntPtr DPI_SYSTEM_AWARE = new IntPtr(-2);
         static readonly IntPtr DPI_PER_MONITOR_V2 = new IntPtr(-4);
 
         public static void EnableDpiAwareness()
@@ -1824,18 +3167,6 @@ namespace OledSaver
             try { if (SetProcessDpiAwarenessContext(DPI_PER_MONITOR_V2)) return; }
             catch (EntryPointNotFoundException) { }
             try { SetProcessDPIAware(); } catch (EntryPointNotFoundException) { }
-        }
-
-        public static IntPtr EnterSystemDpiContext()
-        {
-            try { return SetThreadDpiAwarenessContext(DPI_SYSTEM_AWARE); }
-            catch (EntryPointNotFoundException) { return IntPtr.Zero; }
-        }
-
-        public static void RestoreDpiContext(IntPtr old)
-        {
-            if (old == IntPtr.Zero) return;
-            try { SetThreadDpiAwarenessContext(old); } catch (EntryPointNotFoundException) { }
         }
 
         public static float SystemDpi()
@@ -2014,6 +3345,86 @@ namespace OledSaver
             EnumWindows(proc, IntPtr.Zero);
             GC.KeepAlive(proc);
             return result;
+        }
+
+        // ---- the settings window: each monitor's scaling, a dark title bar and scrollbars
+        [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+        [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+        [DllImport("user32.dll")] static extern bool AdjustWindowRectExForDpi(ref RECT rect, int style, bool menu, int exStyle, uint dpi);
+        [DllImport("user32.dll")] static extern bool AdjustWindowRectEx(ref RECT rect, int style, bool menu, int exStyle);
+        [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hwnd, string app, string idList);
+        const uint MONITOR_DEFAULTTONEAREST = 2, SWP_NOZORDER = 0x4;
+        const int SM_CXVSCROLL = 2;
+
+        // The scaling (DPI) of the screen at a point, and of the screen a window is on.
+        public static int DpiAt(Point p)
+        {
+            try
+            {
+                var pt = new POINT { X = p.X, Y = p.Y };
+                uint x, y;
+                if (GetDpiForMonitor(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), 0, out x, out y) == 0 && x > 0) return (int)x;
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return (int)SystemDpi();
+        }
+
+        public static int DpiOf(IntPtr hwnd)
+        {
+            try { uint d = GetDpiForWindow(hwnd); if (d > 0) return (int)d; }
+            catch (EntryPointNotFoundException) { }
+            return (int)SystemDpi();
+        }
+
+        // What the title bar and borders add around a window's inside, at a DPI.
+        public static Size FrameSize(IntPtr hwnd, int dpi)
+        {
+            var r = new RECT();
+            int style = GetWindowLong32(hwnd, GWL_STYLE), ex = GetWindowLong32(hwnd, GWL_EXSTYLE);
+            bool ok = false;
+            try { ok = AdjustWindowRectExForDpi(ref r, style, false, ex, (uint)dpi); }
+            catch (EntryPointNotFoundException) { }
+            if (!ok) AdjustWindowRectEx(ref r, style, false, ex);
+            return new Size(r.Right - r.Left, r.Bottom - r.Top);
+        }
+
+        public static int ScrollbarWidth(int dpi)
+        {
+            try { int w = GetSystemMetricsForDpi(SM_CXVSCROLL, (uint)dpi); if (w > 0) return w; }
+            catch (EntryPointNotFoundException) { }
+            return GetSystemMetrics(SM_CXVSCROLL) * dpi / Math.Max(96, (int)SystemDpi());
+        }
+
+        public static void SetBounds(IntPtr hwnd, Point at, Size size)
+        {
+            SetWindowPos(hwnd, IntPtr.Zero, at.X, at.Y, size.Width, size.Height, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+
+        // A dark title bar (Windows 10 2004 and later), in these colours on Windows 11 (-1: the default).
+        public static void SetTitleBar(IntPtr hwnd, bool dark, int caption, int border, int text)
+        {
+            try
+            {
+                int on = dark ? 1 : 0;
+                if (DwmSetWindowAttribute(hwnd, 20, ref on, 4) != 0) DwmSetWindowAttribute(hwnd, 19, ref on, 4);
+                DwmSetWindowAttribute(hwnd, 35, ref caption, 4);
+                DwmSetWindowAttribute(hwnd, 34, ref border, 4);
+                DwmSetWindowAttribute(hwnd, 36, ref text, 4);
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+        }
+
+        public static void DarkScrollbars(IntPtr hwnd, bool dark)
+        {
+            try { SetWindowTheme(hwnd, dark ? "DarkMode_Explorer" : null, null); }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
         }
 
         // ---- monitors

@@ -6,11 +6,11 @@
 <p align="center"><b>Burn-in protection for just your OLED.</b><br>
 Windows can only turn off every monitor at once. OLED Saver blanks the screens you pick when you're away, or runs a swapping pixel pattern, and leaves the rest of your desk on.</p>
 
-<p align="center"><a href="https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/download-dark.svg"><img src=".github/readme/download-light.svg" width="452" height="66" alt="Download OledSaver.exe: about 100 KB, no installer, Windows 10 and 11"></picture></a></p>
+<p align="center"><a href="https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/download-dark.svg"><img src=".github/readme/download-light.svg" width="452" height="66" alt="Download OledSaver.exe: about 140 KB, no installer, Windows 10 and 11"></picture></a></p>
 
-<p align="center">Free and open source (MIT) · one ~100 KB <code>.exe</code>, no installer · about 0% CPU · <a href="https://zaimzamzuri.github.io/oled-saver/">Website</a> · <a href="../../releases/latest">Latest release</a></p>
+<p align="center">Free and open source (MIT) · one ~140 KB <code>.exe</code>, no installer · about 0% CPU · <a href="https://zaimzamzuri.github.io/oled-saver/">Website</a> · <a href="../../releases/latest">Latest release</a></p>
 
-<p align="center"><img src="docs/settings.png" width="360" alt="OLED Saver's settings window: a map of three screens with the OLED 32 in the middle picked and marked Protected, the two IPS screens marked Left alone; what to do when you're away (turn the screen black, the pixel pattern, or nothing) after 10 minutes; the pixel pattern swapping every 30 seconds; and the options."><br>
+<p align="center"><img src="docs/settings.png" width="830" alt="OLED Saver's settings window, true black: a desk with three screens, the OLED 32 in the middle glowing blue and marked Protected, the two IPS screens marked Left alone; three choices for when you're away (Black, picked, Pixel pattern, Do nothing) after 10 minutes; the pixel pattern magnified; and switches for the options."><br>
 <sub>The settings window: click your OLED on the map, choose what happens when you're away, press Save.</sub></p>
 
 ## <a id="what-it-does"></a>Only your OLED goes dark
@@ -18,7 +18,7 @@ Windows can only turn off every monitor at once. OLED Saver blanks the screens y
 An OLED wears where it shows the same thing for hours: taskbars, toolbars, a game's HUD. Black is the cure, because on an OLED black pixels are switched off. But Windows' own "turn off the display" blacks out every monitor at once, including the ones you're still reading. OLED Saver does it per screen.
 
 - **Black when you're away.** After a time you choose (default 10 minutes) with no mouse or keyboard activity, the screens you picked turn fully black. Switched-off pixels don't wear. The mouse pointer is hidden on the black screen, so it doesn't stay lit either.
-- **Any screens you pick.** Click them on the little map, or tick them in the list. Other screens are never touched.
+- **Any screens you pick.** Click them on the little map (or Tab to it and use the arrow keys and Space). Other screens are never touched.
 - **Wakes instantly.** The monitor itself stays on, so your windows don't get rearranged ([why](#good-to-know)).
 
 ## Or keep working, at half the wear
@@ -43,7 +43,7 @@ Blanking a screen you're watching would be useless. OLED Saver knows the differe
 - **Fullscreen video and games are left alone** (can be turned off).
 - **Per-screen away (optional).** A screen can count as "away" whenever you're not using it, even while you work on your other monitors.
 - **Bump-proof (optional).** "Don't let mouse movement wake a black screen" means only a click, the scroll wheel or a key press brings it back. Bumping the desk won't wake it.
-- **Tiny and quiet.** A single ~100 KB `.exe`, no installer, about 0% CPU. It lives quietly in the tray, and **Start with Windows** is one checkbox.
+- **Tiny and quiet.** A single ~140 KB `.exe`, no installer, about 0% CPU. It lives quietly in the tray, and **Start with Windows** is one switch.
 
 ## <a id="download-and-run"></a>Set up in two minutes
 
@@ -88,7 +88,7 @@ Static parts of the picture still wear more than their surroundings, just at abo
 <details>
 <summary><b>If your screen never goes black,</b> some app is keeping the display on.</summary>
 
-Some app is asking Windows to keep the display on. That's usually a video or a call, and occasionally an app that never lets go. The tray menu then says *"waiting, a video is playing"*. Close that app, or untick *"Don't count me as away while a video is playing"*.
+Some app is asking Windows to keep the display on. That's usually a video or a call, and occasionally an app that never lets go. The tray menu then says *"waiting, a video is playing"*. Close that app, or switch off *"Don't count me as away while a video is playing"*.
 </details>
 
 <details>
@@ -100,7 +100,7 @@ The screen is still usable, so the pointer stays. If you leave the computer, par
 <details>
 <summary><b>Privacy.</b> It never connects to the internet and stores nothing except its settings.</summary>
 
-With "Don't let mouse movement wake a black screen" ticked, it counts clicks and key presses while a black screen is showing, to know when to wake it. It only counts that a key was pressed, never which key, and it stops listening as soon as the screen wakes.
+With "Don't let mouse movement wake a black screen" switched on, it counts clicks and key presses while a black screen is showing, to know when to wake it. It only counts that a key was pressed, never which key, and it stops listening as soon as the screen wakes.
 </details>
 
 ## Reference
@@ -114,7 +114,7 @@ Settings are saved in `%APPDATA%\OledSaver\settings.ini`. Everything is in the s
 <details>
 <summary><a id="uninstall"></a><b>Uninstall</b></summary>
 
-1. Open the settings, untick **Start OLED Saver automatically when Windows starts**, and press **Save**.
+1. Open the settings, switch off **Start OLED Saver automatically when Windows starts**, and press **Save**.
 2. Right-click the tray icon and choose **Exit**.
 3. Delete `OledSaver.exe` and the folder `%APPDATA%\OledSaver`.
 </details>
