@@ -22,8 +22,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("OLED Saver")]
 [assembly: AssemblyDescription("Protects chosen monitors from burn-in")]
 [assembly: AssemblyProduct("OLED Saver")]
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.5.1.0")]
+[assembly: AssemblyFileVersion("1.5.1.0")]
 
 namespace OledSaver
 {
@@ -39,6 +39,9 @@ namespace OledSaver
         [STAThread]
         static void Main(string[] args)
         {
+            // OledSaver.exe --make-icon <file>  writes app.ico (used when building)
+            if (args.Length == 2 && args[0] == "--make-icon") { Icons.SaveIco(args[1]); return; }
+
             bool blankArg = HasArg(args, "blank");
             bool trayArg = HasArg(args, "tray");
 
@@ -1593,43 +1596,87 @@ namespace OledSaver
 
         static readonly int[] IcoSizes = { 16, 20, 24, 32, 40, 48, 64 };
 
-        // Monitor with a black screen and a moon (or pause bars), drawn at any size.
+        // OLED Saver's mark, "Eclipse": on a true-black tile a black moon covers
+        // the light, so only its corona and a diamond-ring spark show: black
+        // pixels are the cure. Paused, the corona turns amber and the moon shows
+        // pause bars. Drawn on a 64-unit grid, like docs/oled-saver.svg.
         static Bitmap Render(bool paused, int size)
         {
+            float k = size / 64f;
+            bool tiny = size < 32;
+            Color hot = paused ? Color.FromArgb(255, 227, 166) : Color.FromArgb(223, 241, 255);
+            Color mid = paused ? Color.FromArgb(255, 190, 70) : Color.FromArgb(110, 190, 255);
+            Color deep = paused ? Color.FromArgb(199, 122, 18) : Color.FromArgb(42, 111, 196);
+            const float mx = 30.2f, my = 33.8f, mr = 15.4f; // the moon, a little down-left of the light
+            using (var art = new Bitmap(size, size, PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(art))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.Clear(Color.Black);
+                    g.ScaleTransform(k, k);
+                    // the corona, and the bright edge of the light
+                    Glow(g, 32, 32, 29,
+                         new[] { Color.FromArgb(0, deep), Color.FromArgb(82, mid), Color.FromArgb(204, mid), hot, hot },
+                         new[] { 0f, 0.26f, 0.42f, 0.5f, 1f });
+                    using (var rim = new Pen(hot, tiny ? 1.8f : 1.1f)) g.DrawEllipse(rim, 16, 16, 32, 32);
+                    g.FillEllipse(Brushes.Black, mx - mr, my - mr, mr * 2, mr * 2);
+                    if (paused)
+                    {
+                        float w = tiny ? 4.4f : 3.2f, h = tiny ? 12f : 10.4f, gap = tiny ? 2.4f : 2.8f;
+                        using (var b = new SolidBrush(mid))
+                            foreach (float x in new[] { mx - gap / 2 - w, mx + gap / 2 })
+                                using (var bar = Rounded(new RectangleF(x, my - h / 2, w, h), 1.2f)) g.FillPath(b, bar);
+                    }
+                    else
+                    {
+                        // the diamond-ring spark, where the light breaks out first
+                        double a = -42 * Math.PI / 180;
+                        float bx = 32 + 16 * (float)Math.Cos(a), by = 32 + 16 * (float)Math.Sin(a);
+                        Glow(g, bx, by, 9,
+                             new[] { Color.FromArgb(0, mid), Color.FromArgb(89, mid), Color.FromArgb(217, Color.White), Color.White },
+                             new[] { 0f, 0.5f, 0.78f, 1f });
+                        float s = 7.5f, d = tiny ? 1.2f : 0.75f;
+                        g.FillPolygon(Brushes.White, new[] {
+                            new PointF(bx - s, by), new PointF(bx - d, by - d), new PointF(bx, by - s), new PointF(bx + d, by - d),
+                            new PointF(bx + s, by), new PointF(bx + d, by + d), new PointF(bx, by + s), new PointF(bx - d, by + d) });
+                        g.FillEllipse(Brushes.White, bx - 1.7f, by - 1.7f, 3.4f, 3.4f);
+                    }
+                }
+                return OnTile(art, size, Color.FromArgb(44, 46, 56));
+            }
+        }
+
+        // A radial glow; the colours run from the edge (0) to the centre (1).
+        static void Glow(Graphics g, float x, float y, float r, Color[] colors, float[] positions)
+        {
+            using (var path = new GraphicsPath())
+            {
+                path.AddEllipse(x - r, y - r, r * 2, r * 2);
+                using (var brush = new PathGradientBrush(path))
+                {
+                    brush.CenterPoint = new PointF(x, y);
+                    brush.InterpolationColors = new ColorBlend { Colors = colors, Positions = positions };
+                    g.FillPath(brush, path);
+                }
+            }
+        }
+
+        // The art cut to the rounded tile, with smooth edges at every size, and the tile's rim.
+        static Bitmap OnTile(Bitmap art, int size, Color rim)
+        {
+            float k = size / 64f;
             var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
+            using (var tile = Rounded(new RectangleF(3 * k, 3 * k, 58 * k, 58 * k), 14 * k))
+            using (var tex = new TextureBrush(art) { WrapMode = WrapMode.TileFlipXY }) // mirrored: the edge pixels never pick up the far side
+            using (var pen = new Pen(rim, k))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.Clear(Color.Transparent);
-                g.ScaleTransform(size / 32f, size / 32f);
-                Color frame = paused ? Color.FromArgb(160, 160, 160) : Color.FromArgb(235, 235, 235);
-                using (var fb = new SolidBrush(frame))
-                using (var outline = new Pen(Color.FromArgb(70, 70, 70), 1f))
-                {
-                    g.FillRectangle(fb, 13, 24, 6, 4);              // stand
-                    g.FillRectangle(fb, 8, 27, 16, 3);              // base
-                    using (var body = Rounded(new RectangleF(1, 3, 30, 22), 3))
-                    {
-                        g.FillPath(fb, body);
-                        g.DrawPath(outline, body);
-                    }
-                }
-                g.FillRectangle(Brushes.Black, 4, 6, 24, 16);       // the black screen
-
-                if (paused)
-                {
-                    using (var pb = new SolidBrush(Color.FromArgb(255, 190, 70)))
-                    {
-                        g.FillRectangle(pb, 12, 9, 3, 10);
-                        g.FillRectangle(pb, 17, 9, 3, 10);
-                    }
-                }
-                else
-                {
-                    using (var mb = new SolidBrush(Color.FromArgb(110, 190, 255)))
-                        g.FillEllipse(mb, 10, 8, 12, 12);           // crescent moon
-                    g.FillEllipse(Brushes.Black, 14, 6, 11, 11);
-                }
+                g.FillPath(tex, tile);
+                g.DrawPath(pen, tile);
             }
             return bmp;
         }
@@ -1665,7 +1712,9 @@ namespace OledSaver
             var sizes = new List<int>();
             foreach (int s in IcoSizes)
             {
-                using (var bmp = Render(false, s)) images.Add(ToDib(bmp));
+                // app.ico keeps every size as PNG, which holds the glow in a fraction of the
+                // bytes; the window's own icon stays plain bitmaps, which WinForms always reads
+                using (var bmp = Render(false, s)) images.Add(withLargePng ? Png(bmp) : ToDib(bmp));
                 sizes.Add(s);
             }
             if (withLargePng)
@@ -1701,6 +1750,15 @@ namespace OledSaver
                 }
                 foreach (var img in images) w.Write(img);
                 w.Flush();
+                return ms.ToArray();
+            }
+        }
+
+        static byte[] Png(Bitmap bmp)
+        {
+            using (var ms = new MemoryStream())
+            {
+                bmp.Save(ms, ImageFormat.Png);
                 return ms.ToArray();
             }
         }
