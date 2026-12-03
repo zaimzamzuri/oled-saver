@@ -8,7 +8,7 @@ Windows can only turn off every monitor at once. OLED Saver blanks the screens y
 
 <p align="center"><a href="https://github.com/zaimzamzuri/oled-saver/releases/latest/download/OledSaver.exe"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/download-dark.svg"><img src=".github/readme/download-light.svg" width="452" height="66" alt="Download OledSaver.exe: about 140 KB, no installer, Windows 10 and 11"></picture></a></p>
 
-<p align="center">Free and open source (MIT) · one ~140 KB <code>.exe</code>, no installer · about 0% CPU · <a href="https://zaimzamzuri.github.io/oled-saver/">Website</a> · <a href="../../releases/latest">Latest release</a></p>
+<p align="center">Free and open source (MIT) · one ~140 KB <code>.exe</code>, no installer · about 0% CPU · <a href="https://zaimzamzuri.my/oled-saver/">Website</a> · <a href="../../releases/latest">Latest release</a></p>
 
 <p align="center"><img src="docs/settings.png" width="830" alt="OLED Saver's settings window, true black: a desk with three screens, the OLED 32 in the middle glowing blue and marked Protected, the two IPS screens marked Left alone; three choices for when you're away (Black, picked, Pixel pattern, Do nothing) after 10 minutes; the pixel pattern magnified; and switches for the options."><br>
 <sub>The settings window: click your OLED on the map, choose what happens when you're away, press Save.</sub></p>
