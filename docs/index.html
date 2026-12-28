@@ -56,6 +56,7 @@
   ]
 }
 </script>
+<script>document.documentElement.classList.add('js')</script>
 <style>
 :root { --bg: #000; --ink: #f4f4f5; --ink-2: #c4c4cc; --muted: #9a9aa6; --line: #1c1c22; --panel: #0a0a0d; --moon: #6ebeff; --moon-ink: #9fd3ff; --warm: #ffbe46;
   --sans: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif; --mono: "Cascadia Mono", ui-monospace, Consolas, monospace; }
@@ -120,6 +121,23 @@ h2 em { font-style: normal; color: var(--moon); }
 .minidesk .on { background: #dfe6ee; } .minidesk .off { background: #000; }
 
 /* the pixel pattern, magnified */
+/* the same desk, made of pixels (pixels.js) */
+.desk3 { display: none; position: relative; margin: 26px 0 0; }
+.js .desk3 { display: block; } .js .desk { display: none; }
+.desk3 canvas { display: block; width: 100%; height: clamp(300px, 43vw, 500px); }
+.desk3 .label { position: absolute; left: 0; top: 0; font: 500 13px var(--mono); color: var(--ink-2); text-align: center; white-space: nowrap; text-shadow: 0 0 6px #000, 0 0 3px #000; pointer-events: none; }
+.desk3 .label b { color: var(--ink); font-weight: 600; } .desk3 .label.o b { color: var(--moon-ink); }
+@media (max-width: 700px) { .desk3 canvas { height: 270px; } .desk3 .label { font-size: 0; } .desk3 .label b { font-size: 12.5px; } }
+.desk3 .now { position: absolute; right: 0; top: 0; display: flex; align-items: center; gap: 12px; }
+.desk3 .now span { font: 600 13px var(--mono); color: var(--ink-2); }
+.desk3 .now button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 12px; background: var(--moon); color: #000; font: 650 16px var(--sans); cursor: pointer; }
+.desk3 .now button:hover { background: var(--moon-ink); }
+.drag3 { position: absolute; z-index: 200; left: 0; bottom: 12px; margin: 0; padding: 7px 13px 7px 10px; border-radius: 12px 12px 12px 3px; background: var(--ink); color: #000; font-weight: 700; font-size: 14px; line-height: 1.2; pointer-events: none; transition: opacity .3s; animation: nudge3 2.4s ease-in-out infinite; }
+.drag3::before { content: "\2194"; margin-right: 7px; }
+.drag3.gone { opacity: 0; animation: none; }
+@keyframes nudge3 { 50% { transform: translateX(7px); } }
+.js .lens { background: none; border: 0; aspect-ratio: 5 / 4; border-radius: 0; overflow: visible; } .js .lens::after { display: none; }
+.lens canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .pattern { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 34px; align-items: center; }
 .lens { position: relative; aspect-ratio: 16 / 10; border-radius: 18px; overflow: hidden; border: 1px solid var(--line);
   background: radial-gradient(circle at 30% 35%, #ffd27a 0 14%, transparent 15%), linear-gradient(120deg, #1e3a8a, #7c3aed 45%, #f472b6 70%, #fbbf24); }
@@ -196,6 +214,12 @@ footer { border-top: 1px solid var(--line); padding: 30px 0 46px; color: var(--m
       <div class="blank"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#6ebeff"/><circle cx="17" cy="8.5" r="8" fill="#000"/></svg></div><span class="idle" aria-hidden="true"></span></div><i class="stand"></i><div class="label"><b>OLED 32</b> · protected</div></div>
     <div class="mon r"><div class="scr"><i class="win" style="left:4%;top:10%;width:44%;height:78%"></i><i class="win" style="left:52%;top:10%;width:44%;height:78%"></i></div><i class="stand"></i><div class="label"><b>IPS 34</b> · left alone</div></div>
   </div>
+  <div class="desk3" id="desk3">
+    <canvas role="img" aria-label="The same desk made of pixels. When you walk away, only the OLED in the middle goes black."></canvas>
+    <div class="label"><b>IPS 24</b> · left alone</div><div class="label o"><b>OLED 32</b> · protected</div><div class="label"><b>IPS 34</b> · left alone</div>
+    <p class="drag3" aria-hidden="true">Turn the desk</p>
+    <div class="now"><span id="deskNow" role="status">You're here</span><button type="button" id="deskGo">Walk away</button></div>
+  </div>
 </header>
 
 <section id="how">
@@ -218,7 +242,7 @@ footer { border-top: 1px solid var(--line); padding: 30px 0 46px; color: var(--m
 <!-- /why -->
 <section id="pattern">
   <div class="pattern">
-    <div class="lens" role="img" aria-label="A magnified screen with every other pixel switched off in a checkerboard, the two halves taking turns."><span class="tag">magnified · halves swap every 30 s (sped up here)</span></div>
+    <div class="lens" role="img" aria-label="A magnified screen with every other pixel switched off in a checkerboard, the two halves taking turns."><canvas id="lens3" aria-hidden="true"></canvas><span class="tag">magnified · halves swap every 30 s (sped up here)</span></div>
     <div>
       <h2>Or keep working, at <em>half the wear.</em></h2>
       <p class="sub">The pixel pattern switches off every other pixel in a fine checkerboard while the screen keeps showing everything. The two halves take turns, so each pixel is lit only half the time.</p>
@@ -298,5 +322,16 @@ footer { border-top: 1px solid var(--line); padding: 30px 0 46px; color: var(--m
     OLED Saver is free and open source under the <a href="https://github.com/zaimzamzuri/oled-saver/blob/main/LICENSE">MIT licence</a> · <a href="https://github.com/zaimzamzuri/oled-saver">GitHub</a> · <a href="https://zaimzamzuri.my/">All projects</a>
   </div>
 </footer>
+<script type="module">
+const root = document.documentElement, box = document.querySelector('#desk3'), go = document.querySelector('#deskGo'), now = document.querySelector('#deskNow');
+import('./pixels.js?bbc6352d').then((m) => {
+  const say = (off) => { go.textContent = off ? 'Come back' : 'Walk away'; now.textContent = off ? 'Away 10:00' : "You're here"; };
+  const desk = m.desk(box.querySelector('canvas'), { tags: [...box.querySelectorAll('.label')], onstate: say });
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) say(true);
+  go.onclick = () => desk.toggle();
+  box.querySelector('canvas').addEventListener('grab', () => box.querySelector('.drag3').classList.add('gone'));
+  m.pixels(document.querySelector('#lens3'));
+}).catch(() => root.classList.remove('js'));
+</script>
 </body>
 </html>
