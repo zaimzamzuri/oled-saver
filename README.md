@@ -10,6 +10,10 @@ Windows can only turn off every monitor at once. OLED Saver blanks the screens y
 
 <p align="center">Free and open source (MIT) · one ~140 KB <code>.exe</code>, no installer · about 0% CPU · <a href="https://zaimzamzuri.my/oled-saver/">Website</a> · <a href="../../releases/latest">Latest release</a></p>
 
+<!-- why: made by readme-art/usp/readme.py -->
+<p align="center"><a href="https://zaimzamzuri.my/oled-saver/#how"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/why-1-dark.svg"><img src=".github/readme/why-1-light.svg" width="268" alt="Only the OLED goes dark. Your other screens stay on, and your windows stay where they are."></picture></a> <a href="https://zaimzamzuri.my/oled-saver/#pattern"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/why-2-dark.svg"><img src=".github/readme/why-2-light.svg" width="268" alt="Or half the wear while you work. Every other pixel rests, and the two halves take turns."></picture></a> <a href="https://zaimzamzuri.my/oled-saver/#smart"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/why-3-dark.svg"><img src=".github/readme/why-3-light.svg" width="268" alt="It knows when you are watching. While a video plays or a game fills the screen, it waits."></picture></a></p>
+<!-- /why -->
+
 <p align="center"><img src="docs/settings.png" width="830" alt="OLED Saver's settings window, true black: a desk with three screens, the OLED 32 in the middle glowing blue and marked Protected, the two IPS screens marked Left alone; three choices for when you're away (Black, picked, Pixel pattern, Do nothing) after 10 minutes; the pixel pattern magnified; and switches for the options."><br>
 <sub>The settings window: click your OLED on the map, choose what happens when you're away, press Save.</sub></p>
 
